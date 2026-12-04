@@ -1,0 +1,200 @@
+import SwiftData
+import SwiftUI
+
+struct HomeView: View {
+    @Environment(\.hablo) private var palette
+    @Environment(\.modelContext) private var context
+    @Query private var profiles: [LearnerProfile]
+    @Query private var patterns: [PatternProgress]
+    @Query private var stories: [StoryRecord]
+    @State private var showFocus = false
+
+    private var profile: LearnerProfile? { profiles.first }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Hola, \(profile?.name ?? "Alex").")
+                            .font(HabloFont.title())
+                            .foregroundStyle(palette.ink)
+                        Text("Whenever you want.")
+                            .font(.title3)
+                            .foregroundStyle(palette.muted)
+                    }
+
+                    Button {
+                        showFocus = true
+                    } label: {
+                        HabloCard {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Focus")
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.muted)
+                                    Text(profile?.focusTopic ?? "Everyday life")
+                                        .font(.title3)
+                                        .foregroundStyle(palette.ink)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(palette.muted)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    NavigationLink {
+                        ProgressScreen()
+                    } label: {
+                        HabloCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(insightText)
+                                    .font(.body)
+                                    .foregroundStyle(palette.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(recommendationText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if !recentTitle.isEmpty {
+                                    Text(recentTitle)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.muted)
+                                }
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    VStack(spacing: 12) {
+                        modeLink(title: "Cards", detail: "A pattern, then a new word. About 5–10 minutes.", destination: CardsHomeView())
+                        modeLink(title: "Listen", detail: "A short story. Tap the answers. Headphones are fine.", destination: ListenLibraryView())
+                        modeLink(title: "Drive", detail: "Hands-free. Talk, or hear a story and talk about it.", destination: DriveView())
+                        modeLink(title: "Chat", detail: "Write back and forth. Corrections stay quiet.", destination: ChatView())
+                    }
+                }
+                .padding(24)
+            }
+            .background(palette.paper.ignoresSafeArea())
+            .navigationTitle("Hablo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink("Settings") { SettingsView() }
+                        .foregroundStyle(palette.muted)
+                }
+            }
+        }
+        .task {
+            ProgressStore(context: context).prepare()
+        }
+        .sheet(isPresented: $showFocus) {
+            FocusSheet(current: profile?.focusTopic ?? "Everyday life")
+        }
+    }
+
+    private var insightText: String {
+        let rows: [(name: String, band: MasteryBand)] = patterns.compactMap { row in
+            guard let title = Curriculum.pattern(id: row.patternID)?.title else { return nil }
+            let band = ProgressEngine.band(
+                strength: row.strength,
+                reviewCount: row.reviewCount,
+                successfulRecalls: row.successfulRecalls
+            )
+            return (title, band)
+        }
+        return ProgressEngine.insight(rows)
+    }
+
+    private var recommendationText: String {
+        let states = patterns.map { row in
+            row.state(order: Curriculum.pattern(id: row.patternID)?.order ?? 0)
+        }
+        let next = SessionPlanner.nextStates(states, now: Date(), limit: 1).first
+        let name = next.flatMap { Curriculum.pattern(id: $0.patternID)?.title }
+        return ProgressEngine.recommendation(nextPatternName: name)
+    }
+
+    private var recentTitle: String {
+        guard let story = stories.sorted(by: { $0.heardAt > $1.heardAt }).first else { return "" }
+        return "Recent story: \(story.title)"
+    }
+
+    private func modeLink<Destination: View>(title: String, detail: String, destination: Destination) -> some View {
+        NavigationLink {
+            destination
+        } label: {
+            HabloCard {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.title2)
+                        .foregroundStyle(palette.ink)
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct FocusSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.hablo) private var palette
+    @Environment(\.modelContext) private var context
+    @State private var custom: String
+
+    init(current: String) {
+        let presets = FocusSheet.presets
+        _custom = State(initialValue: presets.contains(current) ? "" : current)
+    }
+
+    static let presets = [
+        "Everyday life",
+        "Construction and repairs",
+        "Weather",
+        "Restaurants"
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("The next sessions lean this way. They stay ordinary Spanish, not a narrow drill.")
+                        .foregroundStyle(palette.muted)
+                    ForEach(Self.presets, id: \.self) { preset in
+                        Button(preset) { save(preset) }
+                            .font(.title3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                            .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    TextField("Or write your own", text: $custom)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Use this") { save(custom) }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(24)
+            }
+            .background(palette.paper.ignoresSafeArea())
+            .navigationTitle("Focus")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func save(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        ProgressStore(context: context).updateProfile { $0.focusTopic = trimmed }
+        dismiss()
+    }
+}

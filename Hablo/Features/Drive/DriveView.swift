@@ -1,0 +1,314 @@
+import SwiftData
+import SwiftUI
+
+struct DriveView: View {
+    @Environment(\.hablo) private var palette
+    @Environment(\.modelContext) private var context
+    @StateObject private var model = DriveSessionModel()
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Text(model.status)
+                .font(.largeTitle.weight(.semibold))
+                .foregroundStyle(palette.ink)
+                .frame(maxWidth: .infinity)
+
+            Button {
+                model.primaryTap(store: ProgressStore(context: context))
+            } label: {
+                Text(model.buttonTitle)
+                    .font(.largeTitle.weight(.medium))
+                    .foregroundStyle(palette.accentInk)
+                    .frame(maxWidth: .infinity, minHeight: 220)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.buttonTitle)
+
+            if model.showWords, !model.caption.isEmpty {
+                Text(model.caption)
+                    .font(HabloFont.spanish(.body))
+                    .foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !model.choices.isEmpty {
+                ForEach(model.choices, id: \.self) { choice in
+                    Button(choice) { model.choose(choice) }
+                        .font(.title3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+
+            if model.phase == .needsTyping {
+                TextField("Reply", text: $model.draft)
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Send") { model.sendTyped() }
+                    .buttonStyle(.borderedProminent)
+            }
+
+            if model.offlineNote {
+                Text("Offline tutor.")
+                    .font(.footnote)
+                    .foregroundStyle(palette.muted)
+            }
+
+            HStack(spacing: 16) {
+                Button("Story") { model.storyTapped(store: ProgressStore(context: context)) }
+                    .font(.title3)
+                Spacer()
+                Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
+                    .font(.body)
+                    .foregroundStyle(palette.muted)
+                Spacer()
+                Button("End") { model.end(store: ProgressStore(context: context)) }
+                    .font(.title3)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.paper.ignoresSafeArea())
+        .navigationTitle("Drive")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { model.end(store: ProgressStore(context: context)) }
+    }
+}
+
+@MainActor
+final class DriveSessionModel: ObservableObject {
+    enum Phase: Equatable { case ready, speaking, listening, thinking, needsTyping }
+
+    @Published var phase: Phase = .ready
+    @Published var status = "Ready"
+    @Published var caption = ""
+    @Published var showWords = false
+    @Published var draft = ""
+    @Published var choices: [String] = []
+    @Published var offlineNote = false
+
+    private let speech = SpeechPlayback()
+    private let capture = SpeechCapture()
+    private var loop: Task<Void, Never>?
+    private var listenWait: CheckedContinuation<String, Never>?
+    private var typeWait: CheckedContinuation<String, Never>?
+    private var silence: Task<Void, Never>?
+    private var history: [ChatLine] = []
+    private var started = Date()
+    private var ended = false
+    private var didSpeak = false
+    private var activeStory: Story?
+    private var storyCorrect = 0
+    private var storyAsked = 0
+
+    var buttonTitle: String {
+        switch phase {
+        case .ready: return "Talk"
+        case .listening: return "Listening"
+        case .speaking: return "Speaking"
+        case .thinking: return "…"
+        case .needsTyping: return "Type"
+        }
+    }
+
+    func primaryTap(store: ProgressStore) {
+        switch phase {
+        case .ready:
+            begin { await self.runConversation(store: store, opening: nil) }
+        case .listening:
+            finishListening()
+        case .speaking:
+            speech.stop()
+        case .thinking, .needsTyping:
+            break
+        }
+    }
+
+    func storyTapped(store: ProgressStore) {
+        loop?.cancel()
+        speech.stop()
+        releaseWaits(with: "")
+        begin { await self.runStory(store: store) }
+    }
+
+    func sendTyped() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        resume(text: text, typed: true)
+    }
+
+    func choose(_ choice: String) {
+        choices = []
+        resume(text: choice, typed: true)
+        finishListening()
+    }
+
+    func end(store: ProgressStore) {
+        guard !ended else { return }
+        ended = true
+        loop?.cancel()
+        speech.stop()
+        capture.stop()
+        silence?.cancel()
+        releaseWaits(with: "")
+        if let story = activeStory, storyAsked > 0 {
+            store.recordStory(story, mode: "drive", correct: storyCorrect, total: storyAsked)
+            activeStory = nil
+        }
+        if didSpeak || storyAsked > 0 {
+            store.recordSession(mode: "drive", startedAt: started, summary: caption.isEmpty ? "Drive session" : String(caption.prefix(140)))
+        }
+        HabloAudioSession.end()
+        phase = .ready
+        status = "Ready"
+    }
+
+    private func begin(_ work: @escaping () async -> Void) {
+        loop?.cancel()
+        ended = false
+        started = Date()
+        didSpeak = false
+        speech.rate = AppSettings.speechRate
+        loop = Task { await work() }
+    }
+
+    private func runConversation(store: ProgressStore, opening: String?) async {
+        HabloAudioSession.conversation()
+        let allowed = await capture.prepare()
+        if !allowed { capture.markUnavailable() }
+        if Task.isCancelled { return }
+        let context = store.learnerContext()
+        let first = opening ?? OfflineTutor.greeting(context)
+        await speak(first)
+        while !Task.isCancelled && !ended {
+            let heard = await nextUtterance()
+            if Task.isCancelled || ended { return }
+            if heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            history.append(ChatLine(role: "user", text: heard))
+            phase = .thinking
+            status = "One moment"
+            let prior = Array(history.dropLast())
+            let outcome = await TutorRouter.reply(history: prior, userText: heard, context: store.learnerContext())
+            offlineNote = outcome.usedOffline || offlineNote
+            history.append(ChatLine(role: "tutor", text: outcome.turn.say, correction: outcome.turn.correction))
+            await speak(outcome.turn.say)
+        }
+    }
+
+    private func runStory(store: ProgressStore) async {
+        HabloAudioSession.conversation()
+        let allowed = await capture.prepare()
+        if Task.isCancelled || ended { return }
+        if !allowed { capture.markUnavailable() }
+        let result = await TutorRouter.story(context: store.learnerContext())
+        if Task.isCancelled || ended { return }
+        activeStory = result.story
+        offlineNote = result.usedOffline
+        storyCorrect = 0
+        storyAsked = 0
+        for segment in result.story.segments {
+            if Task.isCancelled { return }
+            let audio = await TutorRouter.audio(for: segment.text)
+            await speak(segment.text, audio: audio)
+            if Task.isCancelled { return }
+            if let question = segment.question {
+                storyAsked += 1
+                if !capture.isAvailable {
+                    choices = question.choices
+                }
+                await speak(question.prompt)
+                let heard = await nextUtterance()
+                if Task.isCancelled || ended { return }
+                choices = []
+                if AnswerCheck.spokenMatch(transcript: heard, choice: question.answer) {
+                    storyCorrect += 1
+                    await speak("Sí.")
+                } else if !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await speak("Casi. \(question.answer).")
+                }
+            }
+        }
+        if let story = activeStory {
+            store.recordStory(story, mode: "drive", correct: storyCorrect, total: storyAsked)
+            activeStory = nil
+        }
+        await runConversation(store: store, opening: "¿Qué te pareció la historia?")
+    }
+
+    private func speak(_ text: String, audio: Data? = nil) async {
+        phase = .speaking
+        status = "Speaking"
+        caption = text
+        didSpeak = true
+        await speech.speak(text, audio: audio)
+    }
+
+    private func nextUtterance() async -> String {
+        if !capture.isAvailable {
+            phase = .needsTyping
+            status = "Type a reply"
+            return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
+                typeWait = wait
+            }
+        }
+        phase = .listening
+        status = "Listening"
+        return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
+            listenWait = wait
+            do {
+                try capture.start()
+                armSilence()
+            } catch {
+                capture.markUnavailable()
+                resume(text: "", typed: false)
+            }
+        }
+    }
+
+    private func armSilence() {
+        silence?.cancel()
+        silence = Task {
+            var last = ""
+            var stable = 0
+            while !Task.isCancelled && phase == .listening {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                let current = capture.transcript
+                if current == last {
+                    stable += 1
+                } else {
+                    last = current
+                    stable = 0
+                }
+                if stable >= 3, !last.isEmpty {
+                    finishListening()
+                    return
+                }
+            }
+        }
+    }
+
+    private func finishListening() {
+        silence?.cancel()
+        let text = capture.transcript
+        capture.stop()
+        resume(text: text, typed: false)
+    }
+
+    private func resume(text: String, typed: Bool) {
+        if typed, let wait = typeWait {
+            typeWait = nil
+            wait.resume(returning: text)
+        }
+        if let wait = listenWait {
+            listenWait = nil
+            wait.resume(returning: text)
+        }
+    }
+
+    private func releaseWaits(with text: String) {
+        resume(text: text, typed: true)
+    }
+}
