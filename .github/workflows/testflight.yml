@@ -137,8 +137,15 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          echo "TestFlight build number: ${GITHUB_RUN_NUMBER}"
+          # Run 3 was cancelled before it executed, so build 3 was never uploaded.
+          # Run 4 uploads build 3. Later runs stay one behind that gap.
+          if [ "${GITHUB_RUN_NUMBER}" -ge 4 ]; then
+            build=$((GITHUB_RUN_NUMBER - 1))
+          else
+            build="${GITHUB_RUN_NUMBER}"
+          fi
+          echo "BUILD_NUMBER=${build}" >> "$GITHUB_ENV"
+          echo "TestFlight build number: ${build}"
 
       - name: Install distribution certificate and create the Hablo profile
         if: steps.gate.outputs.skip != 'true'
