@@ -137,9 +137,11 @@ jobs:
         if: steps.gate.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          # Run 3 was cancelled before it executed, so build 3 was never uploaded.
-          # Run 4 uploads build 3. Later runs stay one behind that gap.
-          if [ "${GITHUB_RUN_NUMBER}" -ge 4 ]; then
+          # Runs 3 and 6 were cancelled before they started, so those numbers never uploaded.
+          # Run 7 uploads build 5. Later runs stay two behind that gap.
+          if [ "${GITHUB_RUN_NUMBER}" -ge 7 ]; then
+            build=$((GITHUB_RUN_NUMBER - 2))
+          elif [ "${GITHUB_RUN_NUMBER}" -ge 4 ]; then
             build=$((GITHUB_RUN_NUMBER - 1))
           else
             build="${GITHUB_RUN_NUMBER}"
