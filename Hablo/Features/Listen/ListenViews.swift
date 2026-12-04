@@ -257,7 +257,12 @@ final class ListenPlayerModel: ObservableObject {
             if Task.isCancelled { return }
             let segment = story.segments[segmentIndex]
             phase = .playing
-            let audio = PreparedSpeech.clip(for: segment.text) ?? await TutorRouter.audio(for: segment.text)
+            let audio: Data?
+            if let cached = PreparedSpeech.clip(for: segment.text) {
+                audio = cached
+            } else {
+                audio = await TutorRouter.audio(for: segment.text)
+            }
             if Task.isCancelled { return }
             await speech.speak(segment.text, audio: audio)
             if phase == .paused {

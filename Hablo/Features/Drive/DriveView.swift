@@ -247,7 +247,12 @@ final class DriveSessionModel: ObservableObject {
     private func runStory(store: ProgressStore) async {
         HabloAudioSession.conversation()
         async let micReady = capture.prepare()
-        let result = preparedStory ?? await TutorRouter.story(context: store.learnerContext())
+        let result: (story: Story, usedOffline: Bool)
+        if let preparedStory {
+            result = preparedStory
+        } else {
+            result = await TutorRouter.story(context: store.learnerContext())
+        }
         preparedStory = nil
         if Task.isCancelled || ended { return }
         let brief = SessionOpener.listen(result.story)
