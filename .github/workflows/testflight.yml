@@ -294,6 +294,13 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
+      - name: Attach the build to the Internal group
+        if: success() && steps.gate.outputs.skip != 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/prepare_asc.py --attach-build
+
       - name: Delete temporary keychain
         if: always() && steps.gate.outputs.skip != 'true'
         run: |
