@@ -42,6 +42,42 @@ Return JSON only, with this shape:
 }`
 }
 
+export function lessonPlanPrompt(): string {
+  return `${LANGUAGE_RULES}
+
+Plan one spoken lesson of about 5 to 10 minutes. Teach ONE pattern, then have Alex say it back, then a second phrase, then a short role-play that uses the focus topic and that pattern.
+Four steps only. kind is "teach", "say", "say", then "roleplay".
+The teach step has an empty expect. The other steps have a short Spanish expect he should say out loud.
+say is what the tutor speaks, in Spanish. Keep each say under 280 characters.
+
+Return JSON only:
+{
+  "id": "lesson-1",
+  "title": "short name of the pattern",
+  "patternID": "cognate-tion",
+  "focusTopic": "the focus",
+  "steps": [
+    {"id": "1", "kind": "teach", "say": "Spanish.", "expect": "", "patternID": "cognate-tion"},
+    {"id": "2", "kind": "say", "say": "Repite: nación.", "expect": "nación", "patternID": "cognate-tion"},
+    {"id": "3", "kind": "say", "say": "Repite: construcción.", "expect": "construcción", "patternID": "cognate-tion"},
+    {"id": "4", "kind": "roleplay", "say": "Estás con el contratista. Di: la construcción.", "expect": "la construcción", "patternID": "cognate-tion"}
+  ]
+}`
+}
+
+export function lessonFeedbackPrompt(): string {
+  return `${LANGUAGE_RULES}
+
+Alex just tried to say a phrase out loud. You hear a transcript, which can miss accents.
+Judge pronunciation, grammar, and word choice in one or two short Spanish sentences in "say".
+advance is false only on the first miss (attempt 0), so he can try once more. Otherwise advance.
+quality is 5 when it matches, 4 when it is close, 2 when he needs the phrase handed back. Use 0 when advance is false.
+note is a short optional recast, or null.
+
+Return JSON only:
+{"say": "Bien. nación.", "advance": true, "quality": 5, "note": null}`
+}
+
 export function chatPrompt(): string {
   return `${LANGUAGE_RULES}
 

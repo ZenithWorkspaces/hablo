@@ -61,8 +61,9 @@ Secrets that belong only on Cloudflare, never in the app and never in git:
 | --- | --- |
 | `LLM_API_KEY` | OpenAI-compatible chat key. |
 | `ELEVENLABS_API_KEY` | ElevenLabs speech. |
+| `ELEVENLABS_VOICE_ID` | A Spanish-capable ElevenLabs voice id. |
 | `HABLO_ACCESS_TOKEN` | Shared password between the phone and the worker. |
 
-Also set `ELEVENLABS_VOICE_ID` in `worker/wrangler.jsonc` to a voice that sounds right in Spanish, then deploy again. If speech is not configured, the app keeps using the Spanish voice on the phone.
+GitHub Actions can deploy the worker when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set. If they are missing, that workflow skips. The four secrets above can live as Wrangler secrets or as GitHub Actions secrets of the same name. If speech is not configured, the app keeps using the Spanish voice on the phone.
 
 Drive mode listens with on-device recognition, asks the worker for a reply, and speaks it. That loop is what plays over car Bluetooth. It is turn by turn, not an open ElevenLabs agent socket.

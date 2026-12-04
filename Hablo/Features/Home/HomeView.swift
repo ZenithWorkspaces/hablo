@@ -19,8 +19,8 @@ struct HomeView: View {
                         Text("Hola, \(profile?.name ?? "Alex").")
                             .font(HabloFont.title())
                             .foregroundStyle(palette.ink)
-                        Text("Whenever you want.")
-                            .font(.title3)
+                        Text("A short lesson, whenever you want.")
+                            .font(.system(.title3, design: .rounded))
                             .foregroundStyle(palette.muted)
                     }
 
@@ -69,10 +69,46 @@ struct HomeView: View {
                     .buttonStyle(.plain)
 
                     VStack(spacing: 12) {
-                        modeLink(title: "Cards", detail: "A pattern, then a new word. About 5–10 minutes.", destination: CardsHomeView())
-                        modeLink(title: "Listen", detail: "A short story. Tap the answers. Headphones are fine.", destination: ListenLibraryView())
-                        modeLink(title: "Drive", detail: "Hands-free. Talk, or hear a story and talk about it.", destination: DriveView())
-                        modeLink(title: "Chat", detail: "Write back and forth. Corrections stay quiet.", destination: ChatView())
+                        modeLink(
+                            title: "Tutor",
+                            systemImage: "person.wave.2.fill",
+                            detail: "A pattern, out loud. About 5–10 minutes.",
+                            fill: palette.accent,
+                            titleInk: palette.accentInk,
+                            destination: TutorView()
+                        )
+                        modeLink(
+                            title: "Listen",
+                            systemImage: "headphones",
+                            detail: "A short story. Tap the answers.",
+                            fill: palette.bright,
+                            titleInk: palette.accentInk,
+                            destination: ListenLibraryView()
+                        )
+                        modeLink(
+                            title: "Drive",
+                            systemImage: "car.fill",
+                            detail: "Hands-free. A lesson, a story, or a chat.",
+                            fill: palette.yellow,
+                            titleInk: palette.accent,
+                            destination: DriveView()
+                        )
+                        modeLink(
+                            title: "Cards",
+                            systemImage: "rectangle.on.rectangle.angled",
+                            detail: "The same patterns, typed or chosen.",
+                            fill: palette.card,
+                            titleInk: palette.ink,
+                            destination: CardsHomeView()
+                        )
+                        modeLink(
+                            title: "Chat",
+                            systemImage: "text.bubble.fill",
+                            detail: "Write back and forth. Corrections stay quiet.",
+                            fill: palette.card,
+                            titleInk: palette.ink,
+                            destination: ChatView()
+                        )
                     }
                 }
                 .padding(24)
@@ -122,21 +158,38 @@ struct HomeView: View {
         return "Recent story: \(story.title)"
     }
 
-    private func modeLink<Destination: View>(title: String, detail: String, destination: Destination) -> some View {
+    private func modeLink<Destination: View>(
+        title: String,
+        systemImage: String,
+        detail: String,
+        fill: Color,
+        titleInk: Color,
+        destination: Destination
+    ) -> some View {
         NavigationLink {
             destination
         } label: {
-            HabloCard {
+            HStack(alignment: .center, spacing: 16) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
+                    .foregroundStyle(titleInk)
+                    .frame(width: 52, height: 52)
+                    .background(titleInk.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(.title2)
-                        .foregroundStyle(palette.ink)
+                        .font(.system(.title2, design: .rounded).weight(.semibold))
+                        .foregroundStyle(titleInk)
                     Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.muted)
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(titleInk.opacity(0.82))
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 0)
             }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(palette.line))
         }
         .buttonStyle(.plain)
     }
