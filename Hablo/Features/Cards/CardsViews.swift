@@ -184,7 +184,8 @@ struct CardsSessionView: View {
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return lines.last.map(String.init) ?? exercise.prompt
+        guard let last = lines.last else { return exercise.prompt }
+        return String(last)
     }
 
     private func question(for exercise: Exercise) -> String {

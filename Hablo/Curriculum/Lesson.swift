@@ -4,6 +4,8 @@ struct SpeechBit: Codable, Equatable {
     var text: String
     var language: String
 
+    enum CodingKeys: String, CodingKey { case text, language }
+
     init(text: String, language: String) {
         self.text = text
         self.language = language == "es" ? "es" : "en"
@@ -31,6 +33,10 @@ struct LessonStep: Codable, Equatable, Identifiable {
     var patternID: String
     var meaning: String
     var speech: [SpeechBit]
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, say, expect, patternID, meaning, speech
+    }
 
     var listens: Bool { !expect.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -90,6 +96,10 @@ struct LessonTurn: Codable, Equatable {
     var note: String?
     var meaning: String
     var speech: [SpeechBit]
+
+    enum CodingKeys: String, CodingKey {
+        case say, advance, quality, note, meaning, speech
+    }
 
     init(
         say: String,
@@ -183,8 +193,8 @@ enum OfflineLesson {
         let answers = pattern.exercises.flatMap(\.answers).filter { !$0.isEmpty }
         let first = answers.first ?? "nación"
         let second = answers.dropFirst().first ?? first
-        let cue = cue(from: pattern, index: 0)
-        let nextCue = cue(from: pattern, index: 1)
+        let firstCue = spokenCue(from: pattern, index: 0)
+        let nextCue = spokenCue(from: pattern, index: 1)
         let scene = scene(for: context.focusTopic, phrase: second)
         return LessonPlan(
             id: "offline-\(pattern.id)",
@@ -195,12 +205,12 @@ enum OfflineLesson {
                 LessonStep(
                     id: "\(pattern.id)-teach",
                     kind: "teach",
-                    say: "Here's the pattern. \(pattern.title). \(cue) is \(first). Now you say it.",
+                    say: "Here's the pattern. \(pattern.title). \(firstCue) is \(first). Now you say it.",
                     expect: "",
                     patternID: pattern.id,
-                    meaning: "\(cue) — \(first)",
+                    meaning: "\(firstCue) — \(first)",
                     speech: [
-                        SpeechBit(text: "Here's the pattern. \(pattern.title). \(cue) is", language: "en"),
+                        SpeechBit(text: "Here's the pattern. \(pattern.title). \(firstCue) is", language: "en"),
                         SpeechBit(text: first, language: "es"),
                         SpeechBit(text: "Now you say it.", language: "en")
                     ]
@@ -208,11 +218,11 @@ enum OfflineLesson {
                 LessonStep(
                     id: "\(pattern.id)-say",
                     kind: "drill",
-                    say: "Your turn. How do you say \(cue)?",
+                    say: "Your turn. How do you say \(firstCue)?",
                     expect: first,
                     patternID: pattern.id,
-                    meaning: cue,
-                    speech: [SpeechBit(text: "Your turn. How do you say \(cue)?", language: "en")]
+                    meaning: firstCue,
+                    speech: [SpeechBit(text: "Your turn. How do you say \(firstCue)?", language: "en")]
                 ),
                 LessonStep(
                     id: "\(pattern.id)-say-2",
@@ -334,13 +344,14 @@ enum OfflineLesson {
         return 2
     }
 
-    private static func cue(from pattern: LearningPattern, index: Int) -> String {
+    private static func spokenCue(from pattern: LearningPattern, index: Int) -> String {
         guard pattern.exercises.indices.contains(index) else { return pattern.title }
         let lines = pattern.exercises[index].prompt
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return lines.last.map(String.init) ?? pattern.title
+        guard let last = lines.last else { return pattern.title }
+        return String(last)
     }
 
     private static func scene(for focus: String, phrase: String) -> (say: String, expect: String, meaning: String, speech: [SpeechBit]) {
