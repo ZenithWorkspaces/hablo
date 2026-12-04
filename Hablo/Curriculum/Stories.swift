@@ -68,16 +68,81 @@ enum StoryValidator {
 }
 
 enum SampleStories {
-    static let all: [Story] = [cafe, leak, dinner, weather]
+    static let all: [Story] = [casa, cafe, leak, dinner, weather]
 
-    static func matching(focus: String) -> [Story] {
-        let hits = all.filter { story in
+    static func fitting(_ level: LearnerLevel) -> [Story] {
+        switch level {
+        case .absoluteBeginner:
+            return [casa]
+        case .beginner:
+            return [casa, cafe]
+        case .upperBeginner:
+            return [casa, cafe, dinner, leak]
+        case .intermediate:
+            return all
+        }
+    }
+
+    static func matching(focus: String, level: LearnerLevel = .absoluteBeginner) -> [Story] {
+        let pool = fitting(level)
+        let hits = pool.filter { story in
             story.topicKeywords.contains { keyword in
                 AnswerCheck.normalize(focus).contains(AnswerCheck.normalize(keyword))
             }
         }
-        return hits.isEmpty ? all : hits
+        return hits.isEmpty ? pool : hits
     }
+
+    static let casa = Story(
+        id: "casa-simple",
+        title: "En casa",
+        topic: "Everyday life",
+        topicKeywords: ["everyday", "daily", "casa", "home"],
+        summary: "Ana is at home. Present tense, a few common words.",
+        patternIDs: ["present", "ser-estar"],
+        segments: [
+            StorySegment(
+                id: "casa-1",
+                text: "Ana está en casa. Son las ocho.",
+                question: nil
+            ),
+            StorySegment(
+                id: "casa-2",
+                text: "Ana tiene café. El café está caliente.",
+                question: ComprehensionQuestion(
+                    prompt: "¿Qué tiene Ana?",
+                    choices: ["Café", "Agua", "Pan"],
+                    answerIndex: 0
+                )
+            ),
+            StorySegment(
+                id: "casa-3",
+                text: "Ana habla con Luis. Luis está bien.",
+                question: ComprehensionQuestion(
+                    prompt: "¿Con quién habla Ana?",
+                    choices: ["Con Luis", "Con el mesero", "Con nadie"],
+                    answerIndex: 0
+                )
+            ),
+            StorySegment(
+                id: "casa-4",
+                text: "Ana quiere agua. Ana está en la mesa.",
+                question: ComprehensionQuestion(
+                    prompt: "¿Dónde está Ana?",
+                    choices: ["En la mesa", "En el parque", "En el trabajo"],
+                    answerIndex: 0
+                )
+            )
+        ],
+        glossary: [
+            Gloss(word: "casa", meaning: "house, home"),
+            Gloss(word: "café", meaning: "coffee"),
+            Gloss(word: "caliente", meaning: "hot"),
+            Gloss(word: "mesa", meaning: "table"),
+            Gloss(word: "agua", meaning: "water"),
+            Gloss(word: "habla", meaning: "speaks")
+        ]
+    )
 
     static let cafe = Story(
         id: "cafe-manana",

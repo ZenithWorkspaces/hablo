@@ -17,6 +17,10 @@ final class LessonTests: XCTestCase {
         )
         let plan = OfflineLesson.plan(states: states, context: context, now: now)
         XCTAssertTrue(LessonValidator.isValid(plan))
+        XCTAssertGreaterThanOrEqual(plan.steps.count, 8)
+        let drills = plan.steps.filter(\.isDrill)
+        let keys = Set(drills.map { LessonDedup.drillKey($0) }.filter { !$0.isEmpty })
+        XCTAssertGreaterThanOrEqual(keys.count, 4)
         XCTAssertEqual(plan.steps.first?.kind, "teach")
         XCTAssertEqual(plan.steps.last?.kind, "roleplay")
         XCTAssertTrue(plan.steps.first?.say.contains("Now you say") == true)
@@ -83,6 +87,40 @@ final class LessonTests: XCTestCase {
         let talk = SessionOpener.talk(context)
         XCTAssertEqual(talk.topic, "Everyday life")
         XCTAssertFalse(talk.speech.isEmpty)
+    }
+
+    func testDedupDropsRepeatedDrillsAndKeepsOneReview() {
+        let plan = LessonPlan(
+            id: "t",
+            title: "Present",
+            patternID: "present",
+            focusTopic: "Everyday life",
+            steps: [
+                LessonStep(id: "1", kind: "repeat", say: "Say hablo.", expect: "hablo", patternID: "present", phrase: "hablo"),
+                LessonStep(id: "2", kind: "drill", say: "Say hablo again.", expect: "hablo", patternID: "present", phrase: "hablo"),
+                LessonStep(id: "3", kind: "drill", say: "Say como.", expect: "como", patternID: "present", phrase: "como"),
+                LessonStep(id: "4", kind: "drill", say: "Say finalmente hoy.", expect: "finalmente hoy", patternID: "present", phrase: "finalmente hoy"),
+                LessonStep(id: "5", kind: "drill", say: "Say finalmente mañana.", expect: "finalmente mañana", patternID: "present", phrase: "finalmente mañana"),
+                LessonStep(id: "6", kind: "review", say: "Once more. hablo.", expect: "hablo", patternID: "present", phrase: "hablo")
+            ]
+        )
+        let cleaned = LessonDedup.apply(plan)
+        XCTAssertEqual(cleaned.steps.map(\.id), ["1", "3", "4", "6"])
+    }
+
+    func testLevelStepsOneNotchOnComprehension() {
+        XCTAssertEqual(LearnerLevel.resolve("returning"), .absoluteBeginner)
+        XCTAssertEqual(LearnerLevel.resolve("comfortable"), .upperBeginner)
+        XCTAssertEqual(LearnerLevel.resolve("stretching"), .intermediate)
+        XCTAssertEqual(LearnerLevel.adjusted(.absoluteBeginner, correct: 3, total: 3), .beginner)
+        XCTAssertEqual(LearnerLevel.adjusted(.beginner, correct: 2, total: 3), .beginner)
+        XCTAssertEqual(LearnerLevel.adjusted(.beginner, correct: 1, total: 3), .absoluteBeginner)
+        XCTAssertEqual(LearnerLevel.adjusted(.intermediate, correct: 3, total: 3), .intermediate)
+        XCTAssertEqual(AppSettings.defaultPace(for: .absoluteBeginner), .slow)
+        XCTAssertEqual(AppSettings.defaultPace(for: .beginner), .reduced)
+        XCTAssertEqual(AppSettings.defaultPace(for: .intermediate), .normal)
+        XCTAssertEqual(SpeechPace.elevenSpeed(0.6), 0.7, accuracy: 0.001)
+        XCTAssertEqual(SpeechPace.playerRate(desired: 0.6, rendered: 0.7), 0.6 / 0.7, accuracy: 0.001)
     }
 
     func testSessionQuality() {

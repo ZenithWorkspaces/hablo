@@ -63,6 +63,8 @@ struct DriveView: View {
                     .foregroundStyle(palette.muted)
             }
 
+            PaceControl(pace: paceBinding) { model.replaySlow() }
+
             HStack(spacing: 16) {
                 NavigationLink {
                     TutorView(handsFree: true)
@@ -89,6 +91,13 @@ struct DriveView: View {
         .onAppear { model.prepare(store: ProgressStore(context: context)) }
         .onDisappear { model.end(store: ProgressStore(context: context)) }
     }
+
+    private var paceBinding: Binding<PlaybackSpeed> {
+        Binding(
+            get: { model.pace },
+            set: { model.setPace($0) }
+        )
+    }
 }
 
 @MainActor
@@ -103,6 +112,7 @@ final class DriveSessionModel: ObservableObject {
     @Published var draft = ""
     @Published var choices: [String] = []
     @Published var offlineNote = false
+    @Published var pace: PlaybackSpeed = .slow
 
     private let speech = SpeechPlayback()
     private let capture = SpeechCapture()
@@ -120,6 +130,9 @@ final class DriveSessionModel: ObservableObject {
     private var activeStory: Story?
     private var storyCorrect = 0
     private var storyAsked = 0
+    private var paceTouched = false
+    private var replay = false
+    private var oncePace: Float?
 
     var buttonTitle: String {
         switch phase {
@@ -131,15 +144,38 @@ final class DriveSessionModel: ObservableObject {
         }
     }
 
+    func setPace(_ pace: PlaybackSpeed) {
+        paceTouched = true
+        self.pace = pace
+        speech.pace = pace.multiplier
+        AppSettings.setPlaybackSpeed(pace)
+    }
+
+    func replaySlow() {
+        oncePace = 0.6
+        if speech.isBusy {
+            replay = true
+            speech.stop()
+        } else if !caption.isEmpty {
+            Task { await self.speak(self.caption) }
+        }
+    }
+
     func prepare(store: ProgressStore) {
-        let brief = SessionOpener.talk(store.learnerContext())
+        let context = store.learnerContext()
+        if !paceTouched {
+            pace = AppSettings.playbackSpeed(for: LearnerLevel.resolve(context.level))
+            speech.pace = pace.multiplier
+        }
+        let brief = SessionOpener.talk(context)
         if topic.isEmpty { topic = brief.topic }
         opening = brief
         guard warmUp == nil else { return }
+        let rendered = SpeechPace.elevenSpeed(pace.multiplier)
         warmUp = Task {
             async let mic = capture.prepare()
-            if let audio = await TutorRouter.audio(for: brief.say) {
-                PreparedSpeech.store(text: brief.say, data: audio)
+            if let audio = await TutorRouter.audio(for: brief.say, speed: pace.multiplier) {
+                PreparedSpeech.store(text: brief.say, speed: rendered, data: audio)
             }
             let story = await TutorRouter.story(context: store.learnerContext())
             if preparedStory == nil { preparedStory = story }
@@ -204,7 +240,7 @@ final class DriveSessionModel: ObservableObject {
         ended = false
         started = Date()
         didSpeak = false
-        speech.rate = AppSettings.speechRate
+        speech.pace = pace.multiplier
         loop = Task { await work() }
     }
 
@@ -220,10 +256,16 @@ final class DriveSessionModel: ObservableObject {
             status = "Speaking"
             caption = brief.say
             didSpeak = true
-            if let audio = PreparedSpeech.clip(for: brief.say) {
-                await speech.speak(brief.say, audio: audio)
+            let rendered = SpeechPace.elevenSpeed(pace.multiplier)
+            speech.renderedPace = rendered
+            if let audio = PreparedSpeech.clip(for: brief.say, speed: rendered) {
+                await speech.speak(brief.say, audio: audio, renderedPace: rendered)
             } else {
                 await speech.speak(pieces: brief.speech)
+            }
+            if replay && !ended && !Task.isCancelled {
+                replay = false
+                await speak(brief.say)
             }
         }
         let allowed = await micReady
@@ -271,7 +313,7 @@ final class DriveSessionModel: ObservableObject {
         storyAsked = 0
         for segment in result.story.segments {
             if Task.isCancelled { return }
-            let audio = await TutorRouter.audio(for: segment.text)
+            let audio = await TutorRouter.audio(for: segment.text, speed: pace.multiplier)
             await speak(segment.text, audio: audio)
             if Task.isCancelled { return }
             if let question = segment.question {
@@ -295,15 +337,33 @@ final class DriveSessionModel: ObservableObject {
             store.recordStory(story, mode: "drive", correct: storyCorrect, total: storyAsked)
             activeStory = nil
         }
-        await runConversation(store: store, followUp: "¿Qué te pareció la historia?")
+        let easy = LearnerLevel.resolve(store.learnerContext().level).rank <= 1
+        await runConversation(store: store, followUp: easy ? "¿Te gusta la historia?" : "¿Qué te pareció la historia?")
     }
 
     private func speak(_ text: String, audio: Data? = nil) async {
-        phase = .speaking
-        status = "Speaking"
-        caption = text
-        didSpeak = true
-        await speech.speak(text, audio: audio)
+        var clip = audio
+        repeat {
+            let desired = oncePace ?? pace.multiplier
+            oncePace = nil
+            let rendered = SpeechPace.elevenSpeed(desired)
+            if clip == nil || abs(rendered - speech.renderedPace) > 0.01 {
+                clip = await TutorRouter.audio(for: text, speed: desired)
+            }
+            let saved = speech.pace
+            speech.pace = desired
+            speech.renderedPace = rendered
+            phase = .speaking
+            status = "Speaking"
+            caption = text
+            didSpeak = true
+            await speech.speak(text, audio: clip, renderedPace: rendered)
+            speech.pace = saved
+            let again = replay
+            replay = false
+            if !again || ended || Task.isCancelled { break }
+            clip = nil
+        } while !ended && !Task.isCancelled
     }
 
     private func nextUtterance() async -> String {

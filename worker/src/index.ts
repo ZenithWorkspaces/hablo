@@ -1,4 +1,4 @@
-import { chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, storyPrompt } from "./prompts"
+import { canonicalLevel, chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, storyPrompt } from "./prompts"
 
 const MAX_BODY = 100_000
 const BANNED = ["vosotros", "vosotras", " vale ", " guay ", " ordenador ", " coger "]
@@ -53,14 +53,15 @@ export default {
 } satisfies ExportedHandler<Env>
 
 async function story(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, storyPrompt(), JSON.stringify({ context: payload.context ?? {} }), 0.7, 1400)
+  const level = levelOf(payload)
+  const content = await complete(env, storyPrompt(level), JSON.stringify({ context: payload.context ?? {} }), 0.7, 1400)
   const parsed = parseJson(content)
-  if (!parsed || !validStory(parsed)) return json({ error: "story_rejected" }, 502)
+  if (!parsed || !validStory(parsed) || !storyFitsLevel(parsed, level)) return json({ error: "story_rejected" }, 502)
   return json(parsed)
 }
 
 async function chat(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, chatPrompt(), JSON.stringify({
+  const content = await complete(env, chatPrompt(levelOf(payload)), JSON.stringify({
     context: payload.context ?? {},
     messages: payload.messages ?? [],
     userText: payload.userText ?? "",
@@ -77,14 +78,16 @@ async function chat(payload: Record<string, unknown>, env: Env): Promise<Respons
 }
 
 async function lessonPlan(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, lessonPlanPrompt(), JSON.stringify({ context: payload.context ?? {} }), 0.4, 1600)
+  const content = await complete(env, lessonPlanPrompt(levelOf(payload)), JSON.stringify({ context: payload.context ?? {} }), 0.55, 3200)
   const parsed = parseJson(content)
-  if (!parsed || !validLesson(parsed)) return json({ error: "lesson_rejected" }, 502)
-  return json(normalizePlan(parsed))
+  if (!parsed) return json({ error: "lesson_rejected" }, 502)
+  const plan = dedupeLesson(normalizePlan(parsed))
+  if (!validLesson(plan)) return json({ error: "lesson_rejected" }, 502)
+  return json(plan)
 }
 
 async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, lessonFeedbackPrompt(), JSON.stringify({
+  const content = await complete(env, lessonFeedbackPrompt(levelOf(payload)), JSON.stringify({
     context: payload.context ?? {},
     step: payload.step ?? {},
     transcript: payload.transcript ?? "",
@@ -98,7 +101,7 @@ async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promi
 }
 
 async function lessonAside(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, lessonAsidePrompt(), JSON.stringify({
+  const content = await complete(env, lessonAsidePrompt(levelOf(payload)), JSON.stringify({
     context: payload.context ?? {},
     step: payload.step ?? {},
     transcript: payload.transcript ?? "",
@@ -122,6 +125,7 @@ function normalizePlan(value: Record<string, unknown>): Record<string, unknown> 
     say: step.say,
     expect: typeof step.expect === "string" ? step.expect : "",
     patternID: typeof step.patternID === "string" && step.patternID ? step.patternID : patternID,
+    phrase: typeof step.phrase === "string" ? step.phrase : "",
     meaning: typeof step.meaning === "string" ? step.meaning : "",
     speech: cleanSpeech(step.speech),
   }))
@@ -158,15 +162,90 @@ function cleanSpeech(value: unknown): Array<{ text: string, language: string }> 
   return pieces
 }
 
+const DRILL_KINDS = new Set(["repeat", "drill", "translate", "check", "question"])
+const FUNCTION_WORDS = new Set([
+  "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "y", "o", "u", "que",
+  "en", "con", "por", "para", "es", "son", "esta", "estan", "estoy", "estas", "estamos",
+  "yo", "tu", "ella", "usted", "nosotros", "nosotras", "ustedes", "me", "te", "se", "lo", "le",
+  "les", "nos", "mi", "mis", "su", "sus", "no", "si", "muy", "mas", "pero", "como", "cuando",
+  "donde", "hay", "hoy", "bien", "aqui", "tambien", "porque", "este", "eso", "esa", "ese",
+])
+
+function levelOf(payload: Record<string, unknown>): string {
+  const context = payload.context
+  if (!context || typeof context !== "object" || Array.isArray(context)) return canonicalLevel("")
+  return canonicalLevel((context as Record<string, unknown>).level)
+}
+
+function drillKey(step: Record<string, unknown>): string {
+  const phrase = typeof step.phrase === "string" ? step.phrase.trim() : ""
+  const expect = typeof step.expect === "string" ? step.expect.trim() : ""
+  return fold(phrase || expect)
+}
+
+function contentWords(key: string): string[] {
+  return key.split(" ").filter((word) => word.length >= 6 && !FUNCTION_WORDS.has(word))
+}
+
+function dedupeLesson(plan: Record<string, unknown>): Record<string, unknown> {
+  const steps = Array.isArray(plan.steps) ? plan.steps as Array<Record<string, unknown>> : []
+  const seen = new Set<string>()
+  const reviewed = new Set<string>()
+  const wordCounts = new Map<string, number>()
+  const kept: Array<Record<string, unknown>> = []
+  for (const step of steps) {
+    const kind = typeof step.kind === "string" ? step.kind : ""
+    const key = drillKey(step)
+    if (kind === "review") {
+      if (key && reviewed.has(key)) continue
+      if (key) reviewed.add(key)
+      kept.push(step)
+      continue
+    }
+    if (kind === "roleplay" || !DRILL_KINDS.has(kind)) {
+      kept.push(step)
+      continue
+    }
+    if (key && seen.has(key)) continue
+    const words = contentWords(key)
+    if (words.some((word) => (wordCounts.get(word) ?? 0) >= 1)) continue
+    if (key) seen.add(key)
+    for (const word of words) wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1)
+    kept.push(step)
+  }
+  return { ...plan, steps: kept }
+}
+
 function validLesson(value: Record<string, unknown>): boolean {
   if (typeof value.title !== "string" || typeof value.patternID !== "string") return false
-  if (!Array.isArray(value.steps) || value.steps.length < 3) return false
+  if (!Array.isArray(value.steps) || value.steps.length < 8) return false
   const steps = value.steps as Array<Record<string, unknown>>
+  if (steps[0]?.kind !== "teach") return false
   const role = steps.some((step) => step.kind === "roleplay" && typeof step.expect === "string" && step.expect.length > 0)
-  const teach = steps.some((step) => step.kind === "teach")
-  if (!role || !teach) return false
+  const practice = steps.some((step) => step.kind === "repeat" || step.kind === "drill")
+  const check = steps.some((step) => step.kind === "check" || step.kind === "question")
+  if (!role || !practice || !check) return false
   if (steps.some((step) => typeof step.say !== "string" || step.say.length === 0)) return false
+  const drilled = steps.filter((step) => DRILL_KINDS.has(String(step.kind)))
+  const keys = new Set<string>()
+  for (const step of drilled) {
+    const key = drillKey(step)
+    if (!key) continue
+    if (keys.has(key)) return false
+    keys.add(key)
+  }
+  if (keys.size < 4) return false
   return !banned(JSON.stringify(value))
+}
+
+function fold(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9ñ\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
 }
 
 async function speech(payload: Record<string, unknown>, env: Env): Promise<Response> {
@@ -183,7 +262,7 @@ async function speech(payload: Record<string, unknown>, env: Env): Promise<Respo
     body: JSON.stringify({
       text,
       model_id: env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2",
-      voice_settings: { stability: 0.45, similarity_boost: 0.75 },
+      voice_settings: { stability: 0.45, similarity_boost: 0.75, speed: clampSpeed(payload.speed) },
     }),
     signal: AbortSignal.timeout(25_000),
   })
@@ -227,6 +306,37 @@ function parseJson(text: string): Record<string, unknown> | null {
   } catch {
     return null
   }
+}
+
+function clampSpeed(value: unknown): number {
+  const speed = typeof value === "number" ? value : 1
+  if (!Number.isFinite(speed)) return 1
+  return Math.min(1.2, Math.max(0.7, speed))
+}
+
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length
+}
+
+function sentenceTooLong(text: string, maxWords: number): boolean {
+  return text.split(/[.!?]+/).some((part) => wordCount(part) > maxWords)
+}
+
+function storyFitsLevel(value: Record<string, unknown>, level: string): boolean {
+  const segments = value.segments as Array<Record<string, unknown>>
+  const texts = segments.map((segment) => typeof segment.text === "string" ? segment.text : "")
+  const words = texts.reduce((sum, text) => sum + wordCount(text), 0)
+  const band = canonicalLevel(level)
+  if (band === "absolute-beginner") {
+    if (words > 110) return false
+    return !texts.some((text) => sentenceTooLong(text, 9))
+  }
+  if (band === "beginner") {
+    if (words > 160) return false
+    return !texts.some((text) => sentenceTooLong(text, 14))
+  }
+  if (band === "upper-beginner") return words <= 210
+  return words <= 260
 }
 
 function validStory(value: Record<string, unknown>): boolean {

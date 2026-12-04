@@ -8,19 +8,35 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
     private var continuation: CheckedContinuation<Void, Never>?
     private var pending: [AVSpeechUtterance] = []
     private var ignoreCancel = false
-    var rate: Float = 0.46
+    /// Heard speed: 1, 0.75, or 0.6.
+    var pace: Float = 1 {
+        didSet {
+            guard oldValue != pace, let player, player.isPlaying else { return }
+            player.enableRate = true
+            player.rate = SpeechPace.playerRate(desired: pace, rendered: renderedPace)
+        }
+    }
+    /// Speed baked into the current ElevenLabs clip. Player rate makes up the difference.
+    var renderedPace: Float = 1
+    private var lastAudio: Data?
+
+    var isBusy: Bool {
+        synthesizer.isSpeaking || player?.isPlaying == true
+    }
 
     override init() {
         super.init()
         synthesizer.delegate = self
     }
 
-    func speak(_ text: String, audio: Data? = nil, language: String = "es") async {
+    func speak(_ text: String, audio: Data? = nil, language: String = "es", renderedPace: Float? = nil) async {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty || (audio?.isEmpty == false) else { return }
+        lastAudio = audio
+        if let renderedPace { self.renderedPace = renderedPace }
         if let audio, !audio.isEmpty {
             stop()
-            if play(data: audio) {
+            if play(data: audio, rate: SpeechPace.playerRate(desired: pace, rendered: self.renderedPace)) {
                 await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
                     continuation = wait
                 }
@@ -37,7 +53,7 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
             guard !text.isEmpty else { return nil }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = piece.language == "es" ? Self.spanishVoice() : Self.englishVoice()
-            utterance.rate = rate
+            utterance.rate = SpeechPace.utteranceRate(pace)
             return utterance
         }
         guard let first = utterances.first else { return }
@@ -59,10 +75,23 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
         resume()
     }
 
-    private func play(data: Data) -> Bool {
+    /// Restarts the clip already in the player at a slower heard speed. Does not end the current speak().
+    func replayInPlace(desired: Float) -> Bool {
+        guard let player, lastAudio != nil else { return false }
+        player.pause()
+        player.currentTime = 0
+        player.enableRate = true
+        player.rate = SpeechPace.playerRate(desired: desired, rendered: renderedPace)
+        return player.play()
+    }
+
+    private func play(data: Data, rate: Float) -> Bool {
         do {
             let audioPlayer = try AVAudioPlayer(data: data)
             audioPlayer.delegate = self
+            audioPlayer.enableRate = true
+            audioPlayer.rate = SpeechPace.clampPlayer(rate)
+            audioPlayer.prepareToPlay()
             player = audioPlayer
             return audioPlayer.play()
         } catch {
@@ -112,6 +141,30 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
             ?? AVSpeechSynthesisVoice(language: "es-US")
             ?? AVSpeechSynthesisVoice(language: "es-ES")
             ?? AVSpeechSynthesisVoice(language: "es")
+    }
+}
+
+enum SpeechPace {
+    /// ElevenLabs `voice_settings.speed` accepts about 0.7 to 1.2. Slower than that is finished on the player.
+    static let elevenMin: Float = 0.7
+    static let elevenMax: Float = 1.2
+    static let utteranceBase: Float = 0.5
+
+    static func elevenSpeed(_ desired: Float) -> Float {
+        min(elevenMax, max(elevenMin, desired))
+    }
+
+    static func playerRate(desired: Float, rendered: Float) -> Float {
+        clampPlayer(desired / max(rendered, 0.5))
+    }
+
+    static func utteranceRate(_ desired: Float) -> Float {
+        let rate = utteranceBase * desired
+        return min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, rate))
+    }
+
+    static func clampPlayer(_ rate: Float) -> Float {
+        min(2, max(0.5, rate))
     }
 }
 

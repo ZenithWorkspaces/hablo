@@ -92,5 +92,17 @@ final class ProgressStoreTests: XCTestCase {
         let story = SampleStories.leak
         store.recordStory(story, mode: "listen", correct: 2, total: 3)
         XCTAssertEqual(store.recentStories().first?.title, story.title)
+        XCTAssertEqual(store.profile().level, .absoluteBeginner)
+
+        store.updateProfile { $0.levelRaw = "returning" }
+        store.prepare()
+        XCTAssertEqual(store.profile().levelRaw, LearnerLevel.absoluteBeginner.rawValue)
+
+        store.recordStory(SampleStories.casa, mode: "listen", correct: 3, total: 3)
+        XCTAssertEqual(store.profile().level, .beginner)
+        store.recordStory(SampleStories.casa, mode: "listen", correct: 0, total: 3)
+        XCTAssertEqual(store.profile().level, .beginner)
+        store.recordStory(SampleStories.cafe, mode: "listen", correct: 0, total: 3)
+        XCTAssertEqual(store.profile().level, .absoluteBeginner)
     }
 }

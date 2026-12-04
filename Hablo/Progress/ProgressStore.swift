@@ -13,6 +13,11 @@ struct ProgressStore {
         for pattern in Curriculum.patterns where !existing.contains(pattern.id) {
             context.insert(PatternProgress(patternID: pattern.id))
         }
+        let person = profile()
+        let resolved = person.level
+        if person.levelRaw != resolved.rawValue {
+            person.level = resolved
+        }
         save()
     }
 
@@ -75,6 +80,7 @@ struct ProgressStore {
     }
 
     func recordStory(_ story: Story, mode: String, correct: Int, total: Int) {
+        let repeatPlay = heardRecently(story.id)
         context.insert(StoryRecord(
             storyID: story.id,
             title: story.title,
@@ -83,6 +89,15 @@ struct ProgressStore {
             correct: correct,
             total: total
         ))
+        if !repeatPlay {
+            applyComprehension(correct: correct, total: total)
+        }
+        save()
+    }
+
+    /// Moves the shared level one step after a comprehension score. Stories and tutor checks both call this.
+    func noteComprehension(correct: Int, total: Int) {
+        applyComprehension(correct: correct, total: total)
         save()
     }
 
@@ -122,6 +137,18 @@ struct ProgressStore {
 
     func recentStories() -> [StoryRecord] {
         fetch(StoryRecord.self).sorted { $0.heardAt > $1.heardAt }
+    }
+
+    private func applyComprehension(correct: Int, total: Int) {
+        let current = profile().level
+        let next = LearnerLevel.adjusted(current, correct: correct, total: total)
+        guard next != current else { return }
+        profile().level = next
+    }
+
+    private func heardRecently(_ storyID: String, within seconds: TimeInterval = 3600) -> Bool {
+        let cutoff = Date().addingTimeInterval(-seconds)
+        return recentStories().contains { $0.storyID == storyID && $0.heardAt >= cutoff }
     }
 
     private func headlineRows() -> [(name: String, band: MasteryBand)] {

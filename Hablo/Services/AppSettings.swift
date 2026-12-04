@@ -17,9 +17,41 @@ enum BuildDefaults {
     }
 }
 
+enum PlaybackSpeed: String, CaseIterable, Identifiable {
+    case normal = "1"
+    case reduced = "0.75"
+    case slow = "0.6"
+
+    var id: String { rawValue }
+
+    var multiplier: Float {
+        switch self {
+        case .normal: return 1
+        case .reduced: return 0.75
+        case .slow: return 0.6
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .normal: return "1×"
+        case .reduced: return "0.75×"
+        case .slow: return "0.6×"
+        }
+    }
+
+    var slower: PlaybackSpeed {
+        switch self {
+        case .normal: return .reduced
+        case .reduced, .slow: return .slow
+        }
+    }
+}
+
 enum AppSettings {
     static let workerURLKey = "hablo.workerURL"
     static let speechRateKey = "hablo.speechRate"
+    static let playbackSpeedKey = "hablo.playbackSpeed"
 
     static var workerURL: String {
         get {
@@ -43,11 +75,45 @@ enum AppSettings {
 
     static var speechRate: Float {
         get {
-            guard UserDefaults.standard.object(forKey: speechRateKey) != nil else { return 0.46 }
-            let value = UserDefaults.standard.float(forKey: speechRateKey)
-            return min(0.6, max(0.35, value))
+            let speed = storedPlaybackSpeed ?? .normal
+            return SpeechPace.utteranceRate(speed.multiplier)
         }
         set { UserDefaults.standard.set(newValue, forKey: speechRateKey) }
+    }
+
+    static var hasPlaybackChoice: Bool {
+        UserDefaults.standard.object(forKey: playbackSpeedKey) != nil
+            || UserDefaults.standard.object(forKey: speechRateKey) != nil
+    }
+
+    static func defaultPace(for level: LearnerLevel) -> PlaybackSpeed {
+        switch level {
+        case .absoluteBeginner: return .slow
+        case .beginner: return .reduced
+        case .upperBeginner, .intermediate: return .normal
+        }
+    }
+
+    /// A saved choice wins. Otherwise the level picks the pace.
+    static func playbackSpeed(for level: LearnerLevel) -> PlaybackSpeed {
+        if let stored = storedPlaybackSpeed { return stored }
+        return defaultPace(for: level)
+    }
+
+    static func setPlaybackSpeed(_ speed: PlaybackSpeed) {
+        UserDefaults.standard.set(speed.rawValue, forKey: playbackSpeedKey)
+    }
+
+    private static var storedPlaybackSpeed: PlaybackSpeed? {
+        if let raw = UserDefaults.standard.string(forKey: playbackSpeedKey),
+           let speed = PlaybackSpeed(rawValue: raw) {
+            return speed
+        }
+        guard UserDefaults.standard.object(forKey: speechRateKey) != nil else { return nil }
+        let value = UserDefaults.standard.float(forKey: speechRateKey)
+        if value < 0.40 { return .slow }
+        if value < 0.50 { return .reduced }
+        return .normal
     }
 
     static var hasWorker: Bool {

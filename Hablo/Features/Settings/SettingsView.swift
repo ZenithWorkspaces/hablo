@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var workerURL = AppSettings.workerURL
     @State private var token = ""
     @State private var hasToken = !AppSettings.accessToken.isEmpty
-    @State private var rate = AppSettings.speechRate
+    @State private var pace = PlaybackSpeed.normal
     @State private var status = ""
     @State private var checking = false
 
@@ -24,13 +24,8 @@ struct SettingsView: View {
                 .labelsHidden()
             }
 
-            Section("Voice") {
-                Slider(value: $rate, in: 0.35...0.58) {
-                    Text("Speaking pace")
-                }
-                .onChange(of: rate) { _, newValue in
-                    AppSettings.speechRate = newValue
-                }
+            Section("Speed") {
+                PaceControl(pace: paceBinding, replaySlow: nil)
             }
 
             Section("Connection") {
@@ -55,11 +50,28 @@ struct SettingsView: View {
         .background(palette.paper.ignoresSafeArea())
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            pace = AppSettings.playbackSpeed(for: profiles.first?.level ?? .absoluteBeginner)
+        }
+        .onChange(of: profiles.first?.levelRaw) { _, _ in
+            guard !AppSettings.hasPlaybackChoice else { return }
+            pace = AppSettings.playbackSpeed(for: profiles.first?.level ?? .absoluteBeginner)
+        }
+    }
+
+    private var paceBinding: Binding<PlaybackSpeed> {
+        Binding(
+            get: { pace },
+            set: { newValue in
+                pace = newValue
+                AppSettings.setPlaybackSpeed(newValue)
+            }
+        )
     }
 
     private var levelBinding: Binding<LearnerLevel> {
         Binding(
-            get: { profiles.first?.level ?? .returning },
+            get: { profiles.first?.level ?? .absoluteBeginner },
             set: { level in
                 ProgressStore(context: context).updateProfile { $0.level = level }
             }

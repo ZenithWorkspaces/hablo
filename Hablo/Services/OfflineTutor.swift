@@ -47,20 +47,21 @@ enum OfflineTutor {
     }
 
     static func followUp(_ context: LearnerContext) -> String {
+        let simple = LearnerLevel.resolve(context.level).rank <= 1
         let folded = AnswerCheck.normalize(context.focusTopic)
         if folded.contains("construct") || folded.contains("repair") || folded.contains("build") || folded.contains("maintenance") {
-            return "¿Hay algo en la casa que arreglar, como una gotera, una pared o el piso?"
+            return simple ? "¿Hay una gotera?" : "¿Hay algo en la casa que arreglar, como una gotera, una pared o el piso?"
         }
         if folded.contains("weather") || folded.contains("clima") {
-            return "¿Qué tiempo hace hoy donde estás?"
+            return simple ? "¿Hace sol hoy?" : "¿Qué tiempo hace hoy donde estás?"
         }
         if folded.contains("restaurant") || folded.contains("comida") || folded.contains("cena") {
-            return "Si estás en un restaurante, ¿qué pides de tomar?"
+            return simple ? "¿Quieres café?" : "Si estás en un restaurante, ¿qué pides de tomar?"
         }
         if folded.contains("everyday") || folded.contains("daily") || folded.isEmpty {
-            return "¿Qué haces hoy, en una frase?"
+            return simple ? "¿Qué haces hoy?" : "¿Qué haces hoy, en una frase?"
         }
-        return "Podemos hablar de \(context.focusTopic). ¿Qué quieres decir sobre eso?"
+        return simple ? "Hablamos de \(context.focusTopic)." : "Podemos hablar de \(context.focusTopic). ¿Qué quieres decir sobre eso?"
     }
 
     private static func wantsStory(_ text: String) -> Bool {
@@ -69,7 +70,8 @@ enum OfflineTutor {
     }
 
     private static func storyTurn(_ context: LearnerContext) -> TutorTurn {
-        let story = SampleStories.matching(focus: context.focusTopic).first ?? SampleStories.cafe
+        let level = LearnerLevel.resolve(context.level)
+        let story = SampleStories.matching(focus: context.focusTopic, level: level).first ?? SampleStories.casa
         let snippet = story.segments.prefix(2).map(\.text).joined(separator: " ")
         let question = story.segments.compactMap(\.question).first?.prompt ?? "¿Qué pasó?"
         return TutorTurn(
