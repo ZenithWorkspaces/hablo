@@ -405,6 +405,50 @@ def install_profile(profile: dict) -> None:
             handle.write(f"PROFILE_PATH={path}\n")
 
 
+def wait_for_build(token: str, app_resource_id: str, version: str) -> dict | None:
+    query = urllib.parse.urlencode({
+        "filter[app]": app_resource_id,
+        "filter[version]": version,
+        "limit": 5,
+    })
+    for attempt in range(1, 17):
+        status, payload = api(token, "GET", f"/v1/builds?{query}")
+        if status < 400:
+            builds = payload.get("data") or []
+            if builds:
+                print(f"Found build {version}: {builds[0]['id']}")
+                return builds[0]
+        print(f"Build {version} is not listed yet (attempt {attempt}).")
+        time.sleep(15)
+    return None
+
+
+def attach_build() -> None:
+    """Add this upload to the Internal group. Failure must not undo a successful upload."""
+    try:
+        token = make_jwt(os.environ["ASC_KEY_PATH"], os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"])
+        version = os.environ["BUILD_NUMBER"]
+        app_resource_id = require_existing_app(token)
+        build = wait_for_build(token, app_resource_id, version)
+        if build is None:
+            print(f"Build {version} was uploaded, but the API has not listed it yet. Attach it to Internal in App Store Connect if it does not show up.")
+            return
+        group_id = internal_group(token, app_resource_id)
+        if not group_id:
+            print(f"Build {version} was uploaded. No TestFlight group was available to attach it.")
+            return
+        status, payload = api(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", {
+            "data": [{"type": "builds", "id": build["id"]}],
+        })
+        if status < 400 or status == 409:
+            print(f"Attached build {version} to TestFlight group {group_id}.")
+            return
+        print(f"Could not attach build {version} (HTTP {status}). The upload itself succeeded.")
+        print(json.dumps(payload)[:800])
+    except Exception as error:
+        print(f"Could not attach the build ({error}). The upload itself succeeded.")
+
+
 def prepare() -> None:
     key_path = os.environ["ASC_KEY_PATH"]
     key_id = os.environ["ASC_KEY_ID"]
@@ -457,6 +501,9 @@ def self_test() -> None:
 def main() -> None:
     if "--self-test" in sys.argv:
         self_test()
+        return
+    if "--attach-build" in sys.argv:
+        attach_build()
         return
     prepare()
 
