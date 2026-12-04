@@ -1,0 +1,119 @@
+import SwiftData
+import SwiftUI
+
+struct ChatView: View {
+    @Environment(\.hablo) private var palette
+    @Environment(\.modelContext) private var context
+    @StateObject private var model = ChatSessionModel()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if model.offlineNote {
+                            Text("Using the offline tutor.")
+                                .font(.footnote)
+                                .foregroundStyle(palette.muted)
+                        }
+                        ForEach(model.messages) { line in
+                            bubble(line)
+                                .id(line.id)
+                        }
+                    }
+                    .padding(20)
+                }
+                .onChange(of: model.messages.count) { _, _ in
+                    if let last = model.messages.last {
+                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+            }
+            VStack(spacing: 8) {
+                AccentKeys { model.draft.append($0) }
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Escribe en español", text: $model.draft, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.sentences)
+                        .lineLimit(1...4)
+                    Button("Send") {
+                        Task { await model.send(store: ProgressStore(context: context)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
+                }
+            }
+            .padding(16)
+            .background(palette.paper)
+        }
+        .background(palette.paper.ignoresSafeArea())
+        .navigationTitle("Chat")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { model.prepare(store: ProgressStore(context: context)) }
+        .onDisappear { model.finish(store: ProgressStore(context: context)) }
+    }
+
+    private func bubble(_ line: ChatLine) -> some View {
+        VStack(alignment: line.role == "user" ? .trailing : .leading, spacing: 4) {
+            Text(line.text)
+                .font(HabloFont.spanish(.body))
+                .foregroundStyle(line.role == "user" ? palette.accentInk : palette.ink)
+                .padding(14)
+                .background(
+                    line.role == "user" ? palette.accent : palette.card,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
+                .frame(maxWidth: .infinity, alignment: line.role == "user" ? .trailing : .leading)
+            if let correction = line.correction, line.role == "user" {
+                Text(correction)
+                    .font(.footnote)
+                    .foregroundStyle(palette.shaky)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+}
+
+@MainActor
+final class ChatSessionModel: ObservableObject {
+    @Published var messages: [ChatLine] = []
+    @Published var draft = ""
+    @Published var sending = false
+    @Published var offlineNote = false
+
+    private let started = Date()
+    private var prepared = false
+    private var finished = false
+
+    func prepare(store: ProgressStore) {
+        guard !prepared else { return }
+        prepared = true
+        let hello = OfflineTutor.greeting(store.learnerContext())
+        messages = [ChatLine(role: "tutor", text: hello)]
+    }
+
+    func send(store: ProgressStore) async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        draft = ""
+        sending = true
+        defer { sending = false }
+        messages.append(ChatLine(role: "user", text: text))
+        let prior = Array(messages.dropLast())
+        let outcome = await TutorRouter.reply(history: prior, userText: text, context: store.learnerContext())
+        if var last = messages.last, last.role == "user" {
+            last.correction = outcome.turn.correction
+            messages[messages.count - 1] = last
+        }
+        messages.append(ChatLine(role: "tutor", text: outcome.turn.say))
+        if outcome.usedOffline { offlineNote = true }
+    }
+
+    func finish(store: ProgressStore) {
+        guard prepared, !finished else { return }
+        let userLines = messages.filter { $0.role == "user" }
+        guard !userLines.isEmpty else { return }
+        finished = true
+        store.recordSession(mode: "chat", startedAt: started, summary: "\(userLines.count) messages.")
+    }
+}

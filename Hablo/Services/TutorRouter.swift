@@ -1,0 +1,113 @@
+import Foundation
+
+struct TutorOutcome {
+    var turn: TutorTurn
+    var usedOffline: Bool
+}
+
+enum TutorRouter {
+    static func reply(history: [ChatLine], userText: String, context: LearnerContext) async -> TutorOutcome {
+        if AppSettings.hasWorker {
+            do {
+                let turn = try await ProxyTutor.reply(history: history, userText: userText, context: context)
+                if LanguageRules.violations(in: turn.say).isEmpty {
+                    return TutorOutcome(turn: turn, usedOffline: false)
+                }
+            } catch {
+                // Fall through to the on-device tutor.
+            }
+        }
+        return TutorOutcome(
+            turn: OfflineTutor.reply(history: history, userText: userText, context: context),
+            usedOffline: AppSettings.hasWorker
+        )
+    }
+
+    static func story(context: LearnerContext) async -> (story: Story, usedOffline: Bool) {
+        let fallback = SampleStories.matching(focus: context.focusTopic).first ?? SampleStories.cafe
+        guard AppSettings.hasWorker else { return (fallback, false) }
+        do {
+            let story = try await ProxyTutor.story(context: context)
+            if StoryValidator.isValid(story) {
+                return (story, false)
+            }
+        } catch {
+            // Bundled story below.
+        }
+        return (fallback, true)
+    }
+
+    static func audio(for text: String) async -> Data? {
+        guard AppSettings.hasWorker else { return nil }
+        return try? await ProxyTutor.speech(text: text)
+    }
+}
+
+enum ProxyTutor {
+    struct ProxyError: Error {}
+
+    static func reply(history: [ChatLine], userText: String, context: LearnerContext) async throws -> TutorTurn {
+        struct Body: Encodable {
+            var context: LearnerContext
+            var messages: [ChatLine]
+            var userText: String
+        }
+        let turn: TutorTurn = try await post(path: "v1/chat", body: Body(context: context, messages: history, userText: userText))
+        return turn
+    }
+
+    static func story(context: LearnerContext) async throws -> Story {
+        struct Body: Encodable { var context: LearnerContext }
+        return try await post(path: "v1/story", body: Body(context: context))
+    }
+
+    static func speech(text: String) async throws -> Data {
+        struct Body: Encodable { var text: String }
+        return try await postData(path: "v1/tts", body: Body(text: text))
+    }
+
+    static func health() async throws -> Bool {
+        struct Health: Decodable { var ok: Bool }
+        let health: Health = try await get(path: "health")
+        return health.ok
+    }
+
+    private static func post<Body: Encodable, Response: Decodable>(path: String, body: Body) async throws -> Response {
+        let data = try await postData(path: path, body: body)
+        return try JSONDecoder().decode(Response.self, from: data)
+    }
+
+    private static func postData<Body: Encodable>(path: String, body: Body) async throws -> Data {
+        let request = try makeRequest(path: path, method: "POST")
+        var mutable = request
+        mutable.httpBody = try JSONEncoder().encode(body)
+        mutable.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return try await send(mutable)
+    }
+
+    private static func get<Response: Decodable>(path: String) async throws -> Response {
+        let data = try await send(makeRequest(path: path, method: "GET"))
+        return try JSONDecoder().decode(Response.self, from: data)
+    }
+
+    private static func makeRequest(path: String, method: String) throws -> URLRequest {
+        var root = AppSettings.workerURL
+        if !root.hasSuffix("/") { root += "/" }
+        guard let url = URL(string: root + path) else { throw ProxyError() }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        if let token = KeychainToken.load(), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    private static func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw ProxyError()
+        }
+        return data
+    }
+}
