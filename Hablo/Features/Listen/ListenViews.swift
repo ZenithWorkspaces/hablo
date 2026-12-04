@@ -8,12 +8,25 @@ struct ListenLibraryView: View {
     @State private var making = false
     @State private var offlineNote = false
     @State private var fresh: Story?
+    @State private var featured: Story?
 
     private var focus: String { profiles.first?.focusTopic ?? "Everyday life" }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let featured {
+                    Text(featured.title)
+                        .font(HabloFont.spanish(.title2))
+                        .foregroundStyle(palette.ink)
+                    Text(featured.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.muted)
+                    NavigationLink("Start") {
+                        ListenPlayerView(story: featured)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 if offlineNote {
                     Text("On this phone")
                         .font(.subheadline)
@@ -38,6 +51,16 @@ struct ListenLibraryView: View {
         .background(palette.paper.ignoresSafeArea())
         .navigationTitle("Listen")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await prepareFeatured() }
+    }
+
+    private func prepareFeatured() async {
+        let story = SampleStories.matching(focus: focus).first ?? SampleStories.cafe
+        featured = story
+        guard let line = story.segments.first?.text else { return }
+        if let audio = await TutorRouter.audio(for: line) {
+            PreparedSpeech.store(text: line, data: audio)
+        }
     }
 
     private func storyLink(_ story: Story, fits: Bool) -> some View {
@@ -228,11 +251,13 @@ final class ListenPlayerModel: ObservableObject {
         guard !startedPlay else { return }
         startedPlay = true
         HabloAudioSession.playback()
+        let brief = SessionOpener.listen(story)
+        await speech.speak(pieces: brief.speech)
         while segmentIndex < story.segments.count {
             if Task.isCancelled { return }
             let segment = story.segments[segmentIndex]
             phase = .playing
-            let audio = await TutorRouter.audio(for: segment.text)
+            let audio = PreparedSpeech.clip(for: segment.text) ?? await TutorRouter.audio(for: segment.text)
             if Task.isCancelled { return }
             await speech.speak(segment.text, audio: audio)
             if phase == .paused {

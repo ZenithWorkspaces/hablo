@@ -1,0 +1,69 @@
+import Foundation
+
+struct SessionBrief: Equatable {
+    var topic: String
+    var say: String
+    var speech: [SpeechBit]
+}
+
+enum SessionOpener {
+    static func tutor(states: [ReviewState], context: LearnerContext, now: Date = Date()) -> SessionBrief {
+        let pattern = nextPattern(states: states, now: now)
+        let say = "Today we're learning \(context.focusTopic), using \(pattern.title)."
+        return SessionBrief(
+            topic: pattern.title,
+            say: say,
+            speech: [SpeechBit(text: say, language: "en")]
+        )
+    }
+
+    static func cards(states: [ReviewState], context: LearnerContext, pack: VocabPack?, now: Date = Date()) -> SessionBrief {
+        if let pack {
+            let say = "Today we're learning \(pack.title)."
+            return SessionBrief(topic: pack.title, say: say, speech: [SpeechBit(text: say, language: "en")])
+        }
+        return tutor(states: states, context: context, now: now)
+    }
+
+    static func listen(_ story: Story) -> SessionBrief {
+        SessionBrief(
+            topic: story.title,
+            say: "\(story.title). \(story.summary)",
+            speech: [
+                SpeechBit(text: story.title + ".", language: "es"),
+                SpeechBit(text: story.summary, language: "en")
+            ]
+        )
+    }
+
+    static func talk(_ context: LearnerContext) -> SessionBrief {
+        let prompt = OfflineTutor.followUp(context)
+        return SessionBrief(
+            topic: context.focusTopic,
+            say: "Today we'll talk about \(context.focusTopic). \(prompt)",
+            speech: [
+                SpeechBit(text: "Today we'll talk about \(context.focusTopic).", language: "en"),
+                SpeechBit(text: prompt, language: "es")
+            ]
+        )
+    }
+
+    static func nextPattern(states: [ReviewState], now: Date = Date()) -> LearningPattern {
+        SessionPlanner.nextStates(states, now: now, limit: 1).first
+            .flatMap { Curriculum.pattern(id: $0.patternID) }
+            ?? Curriculum.patterns[0]
+    }
+}
+
+enum PreparedSpeech {
+    private static var clips: [String: Data] = [:]
+
+    static func store(text: String, data: Data) {
+        guard !data.isEmpty else { return }
+        clips[text] = data
+    }
+
+    static func clip(for text: String) -> Data? {
+        clips[text]
+    }
+}

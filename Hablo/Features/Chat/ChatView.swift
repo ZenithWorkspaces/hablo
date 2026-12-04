@@ -11,6 +11,11 @@ struct ChatView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        if !model.topic.isEmpty {
+                            Text(model.topic)
+                                .font(.system(.title3, design: .rounded))
+                                .foregroundStyle(palette.ink)
+                        }
                         if model.offlineNote {
                             Text("Offline")
                                 .font(.footnote)
@@ -80,16 +85,28 @@ final class ChatSessionModel: ObservableObject {
     @Published var draft = ""
     @Published var sending = false
     @Published var offlineNote = false
+    @Published var topic = ""
 
     private let started = Date()
+    private let speech = SpeechPlayback()
     private var prepared = false
     private var finished = false
 
     func prepare(store: ProgressStore) {
         guard !prepared else { return }
         prepared = true
-        let hello = OfflineTutor.greeting(store.learnerContext())
-        messages = [ChatLine(role: "tutor", text: hello)]
+        let brief = SessionOpener.talk(store.learnerContext())
+        topic = brief.topic
+        messages = [ChatLine(role: "tutor", text: brief.say)]
+        speech.rate = AppSettings.speechRate
+        Task {
+            HabloAudioSession.playback()
+            if let audio = await TutorRouter.audio(for: brief.say) {
+                await speech.speak(brief.say, audio: audio)
+            } else {
+                await speech.speak(pieces: brief.speech)
+            }
+        }
     }
 
     func send(store: ProgressStore) async {
@@ -110,6 +127,7 @@ final class ChatSessionModel: ObservableObject {
     }
 
     func finish(store: ProgressStore) {
+        speech.stop()
         guard prepared, !finished else { return }
         let userLines = messages.filter { $0.role == "user" }
         guard !userLines.isEmpty else { return }
