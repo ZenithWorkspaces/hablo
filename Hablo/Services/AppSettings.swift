@@ -1,13 +1,44 @@
 import Foundation
 import Security
 
+enum BuildDefaults {
+    static var workerURL: String {
+        usable(Bundle.main.object(forInfoDictionaryKey: "HabloWorkerURL") as? String)
+    }
+
+    static var accessToken: String {
+        usable(Bundle.main.object(forInfoDictionaryKey: "HabloAccessToken") as? String)
+    }
+
+    static func usable(_ raw: String?) -> String {
+        let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if value.isEmpty || value.contains("$(") { return "" }
+        return value
+    }
+}
+
 enum AppSettings {
     static let workerURLKey = "hablo.workerURL"
     static let speechRateKey = "hablo.speechRate"
 
     static var workerURL: String {
-        get { UserDefaults.standard.string(forKey: workerURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: workerURLKey) }
+        get {
+            let override = UserDefaults.standard.string(forKey: workerURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return override.isEmpty ? BuildDefaults.workerURL : override
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == BuildDefaults.workerURL {
+                UserDefaults.standard.removeObject(forKey: workerURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: workerURLKey)
+            }
+        }
+    }
+
+    static var accessToken: String {
+        if let saved = KeychainToken.load(), !saved.isEmpty { return saved }
+        return BuildDefaults.accessToken
     }
 
     static var speechRate: Float {

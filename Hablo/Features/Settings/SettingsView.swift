@@ -7,7 +7,7 @@ struct SettingsView: View {
     @Query private var profiles: [LearnerProfile]
     @State private var workerURL = AppSettings.workerURL
     @State private var token = ""
-    @State private var hasToken = KeychainToken.load()?.isEmpty == false
+    @State private var hasToken = !AppSettings.accessToken.isEmpty
     @State private var rate = AppSettings.speechRate
     @State private var status = ""
     @State private var checking = false
@@ -37,7 +37,7 @@ struct SettingsView: View {
             }
 
             Section("Tutor connection") {
-                Text("API keys stay on the Cloudflare worker. This phone only keeps the address and an access token.")
+                Text("TestFlight already includes the tutor connection. Change these only if you want a different worker.")
                     .font(.footnote)
                     .foregroundStyle(palette.muted)
                 TextField("https://hablo.example.workers.dev", text: $workerURL)
@@ -85,8 +85,8 @@ struct SettingsView: View {
         if !token.isEmpty {
             KeychainToken.save(token)
             token = ""
-            hasToken = true
         }
+        hasToken = !AppSettings.accessToken.isEmpty
         guard AppSettings.hasWorker else {
             status = "No https address yet. Offline mode stays on."
             return
