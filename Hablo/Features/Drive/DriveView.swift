@@ -12,6 +12,12 @@ struct DriveView: View {
                 .font(.largeTitle.weight(.semibold))
                 .foregroundStyle(palette.ink)
                 .frame(maxWidth: .infinity)
+            if !model.topic.isEmpty {
+                Text(model.topic)
+                    .font(.title3)
+                    .foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             Button {
                 model.primaryTap(store: ProgressStore(context: context))
@@ -80,6 +86,7 @@ struct DriveView: View {
         .background(palette.paper.ignoresSafeArea())
         .navigationTitle("Drive")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { model.prepare(store: ProgressStore(context: context)) }
         .onDisappear { model.end(store: ProgressStore(context: context)) }
     }
 }
@@ -90,6 +97,7 @@ final class DriveSessionModel: ObservableObject {
 
     @Published var phase: Phase = .ready
     @Published var status = "Ready"
+    @Published var topic = ""
     @Published var caption = ""
     @Published var showWords = false
     @Published var draft = ""
@@ -106,13 +114,16 @@ final class DriveSessionModel: ObservableObject {
     private var started = Date()
     private var ended = false
     private var didSpeak = false
+    private var preparedStory: (story: Story, usedOffline: Bool)?
+    private var opening: SessionBrief?
+    private var warmUp: Task<Void, Never>?
     private var activeStory: Story?
     private var storyCorrect = 0
     private var storyAsked = 0
 
     var buttonTitle: String {
         switch phase {
-        case .ready: return "Talk"
+        case .ready: return "Start"
         case .listening: return "Listening"
         case .speaking: return "Speaking"
         case .thinking: return "…"
@@ -120,10 +131,26 @@ final class DriveSessionModel: ObservableObject {
         }
     }
 
+    func prepare(store: ProgressStore) {
+        let brief = SessionOpener.talk(store.learnerContext())
+        if topic.isEmpty { topic = brief.topic }
+        opening = brief
+        guard warmUp == nil else { return }
+        warmUp = Task {
+            async let mic = capture.prepare()
+            if let audio = await TutorRouter.audio(for: brief.say) {
+                PreparedSpeech.store(text: brief.say, data: audio)
+            }
+            let story = await TutorRouter.story(context: store.learnerContext())
+            if preparedStory == nil { preparedStory = story }
+            _ = await mic
+        }
+    }
+
     func primaryTap(store: ProgressStore) {
         switch phase {
         case .ready:
-            begin { await self.runConversation(store: store, opening: nil) }
+            begin { await self.runConversation(store: store, followUp: nil) }
         case .listening:
             finishListening()
         case .speaking:
@@ -181,14 +208,27 @@ final class DriveSessionModel: ObservableObject {
         loop = Task { await work() }
     }
 
-    private func runConversation(store: ProgressStore, opening: String?) async {
+    private func runConversation(store: ProgressStore, followUp: String?) async {
         HabloAudioSession.conversation()
-        let allowed = await capture.prepare()
+        async let micReady = capture.prepare()
+        if let followUp {
+            await speak(followUp)
+        } else {
+            let brief = opening ?? SessionOpener.talk(store.learnerContext())
+            topic = brief.topic
+            phase = .speaking
+            status = "Speaking"
+            caption = brief.say
+            didSpeak = true
+            if let audio = PreparedSpeech.clip(for: brief.say) {
+                await speech.speak(brief.say, audio: audio)
+            } else {
+                await speech.speak(pieces: brief.speech)
+            }
+        }
+        let allowed = await micReady
         if !allowed { capture.markUnavailable() }
         if Task.isCancelled { return }
-        let context = store.learnerContext()
-        let first = opening ?? OfflineTutor.greeting(context)
-        await speak(first)
         while !Task.isCancelled && !ended {
             let heard = await nextUtterance()
             if Task.isCancelled || ended { return }
@@ -206,10 +246,24 @@ final class DriveSessionModel: ObservableObject {
 
     private func runStory(store: ProgressStore) async {
         HabloAudioSession.conversation()
-        let allowed = await capture.prepare()
+        async let micReady = capture.prepare()
+        let result: (story: Story, usedOffline: Bool)
+        if let preparedStory {
+            result = preparedStory
+        } else {
+            result = await TutorRouter.story(context: store.learnerContext())
+        }
+        preparedStory = nil
         if Task.isCancelled || ended { return }
+        let brief = SessionOpener.listen(result.story)
+        topic = brief.topic
+        phase = .speaking
+        status = "Speaking"
+        caption = brief.say
+        didSpeak = true
+        await speech.speak(pieces: brief.speech)
+        let allowed = await micReady
         if !allowed { capture.markUnavailable() }
-        let result = await TutorRouter.story(context: store.learnerContext())
         if Task.isCancelled || ended { return }
         activeStory = result.story
         offlineNote = result.usedOffline
@@ -241,7 +295,7 @@ final class DriveSessionModel: ObservableObject {
             store.recordStory(story, mode: "drive", correct: storyCorrect, total: storyAsked)
             activeStory = nil
         }
-        await runConversation(store: store, opening: "¿Qué te pareció la historia?")
+        await runConversation(store: store, followUp: "¿Qué te pareció la historia?")
     }
 
     private func speak(_ text: String, audio: Data? = nil) async {

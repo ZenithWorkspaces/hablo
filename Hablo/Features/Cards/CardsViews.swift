@@ -5,6 +5,7 @@ struct CardsHomeView: View {
     @Environment(\.hablo) private var palette
     @Environment(\.modelContext) private var context
     @Query private var profiles: [LearnerProfile]
+    @State private var topic = ""
 
     private var enabled: Set<String> { profiles.first?.enabledPackIDs ?? [] }
 
@@ -19,9 +20,16 @@ struct CardsHomeView: View {
                             Image(systemName: "rectangle.on.rectangle.angled")
                                 .font(.title2)
                                 .foregroundStyle(palette.accent)
-                            Text("Patterns")
-                                .font(.title2)
-                                .foregroundStyle(palette.ink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Patterns")
+                                    .font(.title2)
+                                    .foregroundStyle(palette.ink)
+                                if !topic.isEmpty {
+                                    Text(topic)
+                                        .font(.subheadline)
+                                        .foregroundStyle(palette.muted)
+                                }
+                            }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .foregroundStyle(palette.muted)
@@ -56,6 +64,14 @@ struct CardsHomeView: View {
         .background(palette.paper.ignoresSafeArea())
         .navigationTitle("Cards")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let store = ProgressStore(context: context)
+            topic = SessionOpener.cards(
+                states: store.patternStates(),
+                context: store.learnerContext(),
+                pack: nil
+            ).topic
+        }
     }
 
     private func binding(for packID: String) -> Binding<Bool> {
@@ -84,7 +100,18 @@ struct CardsSessionView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if model.finished {
                     summary
+                } else if !model.began {
+                    Text(model.topic)
+                        .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                        .foregroundStyle(palette.ink)
+                    Button("Start") { model.begin() }
+                        .buttonStyle(.borderedProminent)
                 } else if let exercise = model.current {
+                    if !model.topic.isEmpty {
+                        Text(model.topic)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.muted)
+                    }
                     card(exercise)
                 } else {
                     Text("None yet")
@@ -234,12 +261,16 @@ final class CardsSessionModel: ObservableObject {
     @Published var feedback: Feedback?
     @Published var picked: String?
     @Published var hearing = false
+    @Published var began = false
+    @Published var topic = ""
     @Published var correct = 0
     @Published var finished = false
     @Published private var introduced: Set<String> = []
 
     private let started = Date()
     private let capture = SpeechCapture()
+    private let speech = SpeechPlayback()
+    private var opening: SessionBrief?
     private var loaded = false
     private var saved = false
     private var listenTask: Task<Void, Never>?
@@ -286,6 +317,43 @@ final class CardsSessionModel: ObservableObject {
             store.bumpCycle(patternIDs: exercises.compactMap(\.patternID))
         }
         if exercises.isEmpty { finished = true }
+        let brief = SessionOpener.cards(states: store.patternStates(), context: store.learnerContext(), pack: pack)
+        opening = brief
+        topic = brief.topic
+    }
+
+    func begin() {
+        guard !began, !finished else { return }
+        began = true
+        speech.rate = AppSettings.speechRate
+        let summary = introPattern?.summary
+        Task {
+            HabloAudioSession.playback()
+            var pieces = opening?.speech ?? []
+            if let summary, !summary.isEmpty {
+                pieces.append(SpeechBit(text: summary, language: "en"))
+            }
+            if !pieces.isEmpty {
+                await speech.speak(pieces: pieces)
+            }
+            dismissIntro()
+            await speakPrompt()
+        }
+    }
+
+    func speakPrompt() async {
+        guard let exercise = current else { return }
+        let lines = exercise.prompt
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let cue = lines.last.map { String($0) } ?? exercise.prompt
+        let spanishCue = cue.range(of: "[áéíóúñ¿¡]", options: .regularExpression) != nil || cue.contains("___")
+        let ask = spanishCue ? "¿En español?" : (exercise.patternID != nil || exercise.prefersTyping ? "How do you say this in Spanish?" : "What does this mean?")
+        await speech.speak(pieces: [
+            SpeechBit(text: ask, language: "en"),
+            SpeechBit(text: cue, language: spanishCue ? "es" : "en")
+        ])
     }
 
     func submit(store: ProgressStore) {
@@ -352,6 +420,7 @@ final class CardsSessionModel: ObservableObject {
     func stopListening() {
         listenTask?.cancel()
         capture.stop()
+        speech.stop()
         hearing = false
     }
 

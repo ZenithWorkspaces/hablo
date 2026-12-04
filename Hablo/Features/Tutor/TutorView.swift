@@ -18,6 +18,12 @@ struct TutorView: View {
                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                 .foregroundStyle(palette.ink)
                 .frame(maxWidth: .infinity)
+            if !model.topic.isEmpty {
+                Text(model.topic)
+                    .font(.system(.title3, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             Button {
                 model.primaryTap(store: ProgressStore(context: context))
@@ -82,7 +88,9 @@ struct TutorView: View {
         .navigationTitle("Tutor")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if handsFree { model.startIfNeeded(store: ProgressStore(context: context)) }
+            let store = ProgressStore(context: context)
+            model.prepare(store: store)
+            if handsFree { model.startIfNeeded(store: store) }
         }
         .onDisappear { model.end(store: ProgressStore(context: context)) }
     }
@@ -94,6 +102,7 @@ final class LessonSession: ObservableObject {
 
     @Published var phase: Phase = .ready
     @Published var status = "Ready"
+    @Published var topic = ""
     @Published var promptSpanish = ""
     @Published var meaning = ""
     @Published var showWords = false
@@ -114,6 +123,9 @@ final class LessonSession: ObservableObject {
     private var didRun = false
     private var replay = false
     private var slow = false
+    private var opening: SessionBrief?
+    private var prepared: (plan: LessonPlan, usedOffline: Bool)?
+    private var prepareTask: Task<Void, Never>?
 
     init(handsFree: Bool) {
         self.handsFree = handsFree
@@ -141,6 +153,23 @@ final class LessonSession: ObservableObject {
             speech.stop()
         case .thinking, .needsTyping, .done:
             break
+        }
+    }
+
+    func prepare(store: ProgressStore) {
+        let context = store.learnerContext()
+        let brief = SessionOpener.tutor(states: store.patternStates(), context: context)
+        if topic.isEmpty { topic = brief.topic }
+        if opening == nil { opening = brief }
+        guard prepareTask == nil else { return }
+        prepareTask = Task {
+            let planned = await TutorRouter.lessonPlan(states: store.patternStates(), context: context)
+            guard !didRun else { return }
+            prepared = planned
+            topic = planned.plan.title
+            let say = "Today we're learning \(context.focusTopic), using \(planned.plan.title)."
+            opening = SessionBrief(topic: planned.plan.title, say: say, speech: [SpeechBit(text: say, language: "en")])
+            offlineNote = planned.usedOffline
         }
     }
 
@@ -192,12 +221,16 @@ final class LessonSession: ObservableObject {
         HabloAudioSession.conversation()
         replay = false
         slow = false
-        let allowed = await capture.prepare()
+        async let micReady = capture.prepare()
+        let context = store.learnerContext()
+        let planned = prepared ?? (OfflineLesson.plan(states: store.patternStates(), context: context), false)
+        offlineNote = planned.usedOffline || offlineNote
+        topic = planned.plan.title
+        let intro = opening ?? SessionOpener.tutor(states: store.patternStates(), context: context)
+        await speak(say: intro.say, speech: intro.speech)
+        let allowed = await micReady
         if !allowed { capture.markUnavailable() }
         if Task.isCancelled || ended { return }
-        let context = store.learnerContext()
-        let planned = await TutorRouter.lessonPlan(states: store.patternStates(), context: context)
-        offlineNote = planned.usedOffline
         var scores: [Int] = []
         for step in planned.plan.steps {
             if Task.isCancelled || ended { return }

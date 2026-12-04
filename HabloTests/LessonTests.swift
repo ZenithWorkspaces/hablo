@@ -62,6 +62,29 @@ final class LessonTests: XCTestCase {
         XCTAssertTrue(turn.speech.isEmpty)
     }
 
+    func testSessionOpenerNamesTheWork() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let states = Curriculum.patterns.map {
+            ReviewState.fresh(patternID: $0.id, order: $0.order, now: now)
+        }
+        let context = LearnerContext(
+            name: "Alex",
+            focusTopic: "Everyday life",
+            level: "returning",
+            shakyPatterns: [],
+            solidPatterns: [],
+            shakyPatternIDs: []
+        )
+        let brief = SessionOpener.tutor(states: states, context: context, now: now)
+        XCTAssertEqual(brief.topic, SessionOpener.nextPattern(states: states, now: now).title)
+        XCTAssertTrue(brief.say.contains("Today we're learning"))
+        XCTAssertTrue(brief.say.contains(brief.topic))
+        XCTAssertTrue(brief.say.contains("Everyday life"))
+        let talk = SessionOpener.talk(context)
+        XCTAssertEqual(talk.topic, "Everyday life")
+        XCTAssertFalse(talk.speech.isEmpty)
+    }
+
     func testSessionQuality() {
         XCTAssertEqual(OfflineLesson.sessionQuality([5, 5, 5]), 5)
         XCTAssertEqual(OfflineLesson.sessionQuality([2, 2]), 2)
