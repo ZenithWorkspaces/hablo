@@ -9,6 +9,8 @@ Offline mode in the app does not need this worker. Deploy it when you want gener
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Checks the access token. Reports whether the model key and ElevenLabs voice are set. |
+| `POST /v1/lesson/plan` | A 5–10 minute spoken lesson: teach, say it back, role-play. |
+| `POST /v1/lesson/feedback` | Pronunciation, grammar, and word choice for one spoken try. |
 | `POST /v1/story` | Asks the model for a short story with tap questions. |
 | `POST /v1/chat` | One tutor reply, with an optional gentle correction. |
 | `POST /v1/tts` | ElevenLabs speech for a Spanish line. Returns `audio/mpeg`. |
@@ -19,12 +21,13 @@ The tutor is instructed to use neutral Latin American Spanish, ustedes, and no r
 
 ## Secrets
 
-Set these with Wrangler. Do not put them in `wrangler.jsonc` or in the app.
+Set these with Wrangler, or as GitHub Actions secrets of the same name. Do not put them in `wrangler.toml` or in the app.
 
 | Secret | What it is |
 | --- | --- |
 | `LLM_API_KEY` | Key for an OpenAI-compatible chat API. |
 | `ELEVENLABS_API_KEY` | ElevenLabs API key. |
+| `ELEVENLABS_VOICE_ID` | A voice id that sounds natural in Spanish. |
 | `HABLO_ACCESS_TOKEN` | A long random string the phone sends. This is not an upstream API key. |
 
 Generate a token:
@@ -35,14 +38,13 @@ openssl rand -base64 32
 
 ## Non-secret settings
 
-`wrangler.jsonc` holds:
+`wrangler.toml` holds:
 
 - `LLM_BASE_URL` — default `https://api.openai.com/v1`. Change it if you use another OpenAI-compatible host.
 - `LLM_MODEL` — default `gpt-4o-mini`.
 - `ELEVENLABS_MODEL_ID` — default `eleven_multilingual_v2`.
-- `ELEVENLABS_VOICE_ID` — empty until you choose a Spanish voice.
 
-List voices, then put an id in `ELEVENLABS_VOICE_ID` and deploy again:
+List voices, then store the id as the `ELEVENLABS_VOICE_ID` secret:
 
 ```bash
 curl -s https://api.elevenlabs.io/v1/voices -H "xi-api-key: $ELEVENLABS_API_KEY"
@@ -59,6 +61,7 @@ npm install
 npx wrangler login
 npx wrangler secret put LLM_API_KEY
 npx wrangler secret put ELEVENLABS_API_KEY
+npx wrangler secret put ELEVENLABS_VOICE_ID
 npx wrangler secret put HABLO_ACCESS_TOKEN
 npx wrangler deploy
 ```
@@ -73,6 +76,8 @@ npx wrangler types
 npm run check
 ```
 
-`npx wrangler types` rewrites `worker-configuration.d.ts` from `wrangler.jsonc`, including the secret names. Commit that file when the config changes. Do not hand-write the `Env` interface.
+`npx wrangler types` rewrites `worker-configuration.d.ts` from `wrangler.toml`, including the secret names. Commit that file when the config changes. Do not hand-write the `Env` interface.
+
+GitHub Actions can deploy this on pushes to `main` that touch `worker/`. That workflow needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. If either is missing, it skips. Optional secrets with the same names as the Wrangler secrets are uploaded when they are set.
 
 Redeploy after any voice or model change.

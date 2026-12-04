@@ -41,6 +41,34 @@ enum TutorRouter {
         guard AppSettings.hasWorker else { return nil }
         return try? await ProxyTutor.speech(text: text)
     }
+
+    static func lessonPlan(states: [ReviewState], context: LearnerContext) async -> (plan: LessonPlan, usedOffline: Bool) {
+        let fallback = OfflineLesson.plan(states: states, context: context)
+        guard AppSettings.hasWorker else { return (fallback, false) }
+        do {
+            let plan = try await ProxyTutor.lessonPlan(context: context)
+            if LessonValidator.isValid(plan) {
+                return (plan, false)
+            }
+        } catch {
+            // Scripted lesson below.
+        }
+        return (fallback, true)
+    }
+
+    static func lessonFeedback(step: LessonStep, transcript: String, attempt: Int, context: LearnerContext) async -> (turn: LessonTurn, usedOffline: Bool) {
+        let fallback = OfflineLesson.feedback(step: step, transcript: transcript, attempt: attempt)
+        guard AppSettings.hasWorker else { return (fallback, false) }
+        do {
+            let turn = try await ProxyTutor.lessonFeedback(step: step, transcript: transcript, attempt: attempt, context: context)
+            if LanguageRules.violations(in: turn.say).isEmpty, !turn.say.isEmpty {
+                return (turn, false)
+            }
+        } catch {
+            // Scripted feedback below.
+        }
+        return (fallback, true)
+    }
 }
 
 enum ProxyTutor {
@@ -64,6 +92,24 @@ enum ProxyTutor {
     static func speech(text: String) async throws -> Data {
         struct Body: Encodable { var text: String }
         return try await postData(path: "v1/tts", body: Body(text: text))
+    }
+
+    static func lessonPlan(context: LearnerContext) async throws -> LessonPlan {
+        struct Body: Encodable { var context: LearnerContext }
+        return try await post(path: "v1/lesson/plan", body: Body(context: context))
+    }
+
+    static func lessonFeedback(step: LessonStep, transcript: String, attempt: Int, context: LearnerContext) async throws -> LessonTurn {
+        struct Body: Encodable {
+            var step: LessonStep
+            var transcript: String
+            var attempt: Int
+            var context: LearnerContext
+        }
+        return try await post(
+            path: "v1/lesson/feedback",
+            body: Body(step: step, transcript: transcript, attempt: attempt, context: context)
+        )
     }
 
     static func health() async throws -> Bool {

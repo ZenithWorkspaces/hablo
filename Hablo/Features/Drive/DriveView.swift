@@ -58,8 +58,14 @@ struct DriveView: View {
             }
 
             HStack(spacing: 16) {
+                NavigationLink {
+                    TutorView(handsFree: true)
+                } label: {
+                    Text("Lesson")
+                        .font(.system(.title3, design: .rounded))
+                }
                 Button("Story") { model.storyTapped(store: ProgressStore(context: context)) }
-                    .font(.title3)
+                    .font(.system(.title3, design: .rounded))
                 Spacer()
                 Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
                     .font(.body)
