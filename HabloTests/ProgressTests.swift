@@ -76,7 +76,7 @@ final class ProgressEngineTests: XCTestCase {
         XCTAssertEqual(next.map(\.patternID), ["preterite", "g-group"])
         XCTAssertEqual(
             ProgressEngine.recommendation(nextPatternName: "Preterite"),
-            "Next: Preterite. Cards start there, and the other modes follow."
+            "Next: Preterite."
         )
     }
 

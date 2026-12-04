@@ -9,11 +9,12 @@ Offline mode in the app does not need this worker. Deploy it when you want gener
 | Route | Purpose |
 | --- | --- |
 | `GET /health` | Checks the access token. Reports whether the model key and ElevenLabs voice are set. |
-| `POST /v1/lesson/plan` | A 5–10 minute spoken lesson: teach, say it back, role-play. |
-| `POST /v1/lesson/feedback` | Pronunciation, grammar, and word choice for one spoken try. |
+| `POST /v1/lesson/plan` | A spoken lesson plan: goal, pattern, and turns. Each turn has `say`, `expect`, `meaning`, and `speech`. |
+| `POST /v1/lesson/feedback` | Tutor reply after one spoken try. Same turn shape as before, plus `meaning` and `speech`. |
+| `POST /v1/lesson/aside` | Answer an interruption, then the app resumes the current step. |
 | `POST /v1/story` | Asks the model for a short story with tap questions. |
 | `POST /v1/chat` | One tutor reply, with an optional gentle correction. |
-| `POST /v1/tts` | ElevenLabs speech for a Spanish line. Returns `audio/mpeg`. |
+| `POST /v1/tts` | ElevenLabs speech for a tutor line. Returns `audio/mpeg`. |
 
 Every route requires `Authorization: Bearer <HABLO_ACCESS_TOKEN>`.
 

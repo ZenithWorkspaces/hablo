@@ -9,9 +9,14 @@ final class SpeechCapture: ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var isAvailable = true
 
-    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "es-MX"))
-        ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
+    private let recognizer: SFSpeechRecognizer?
     private let engine = AVAudioEngine()
+
+    init(localeIdentifier: String = "es-MX") {
+        recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "es-MX"))
+            ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
+    }
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var tapInstalled = false

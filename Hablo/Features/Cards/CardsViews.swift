@@ -11,47 +11,38 @@ struct CardsHomeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("About 5–10 minutes. Leave whenever you want. Nothing is counted as a streak.")
-                    .foregroundStyle(palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
                 NavigationLink {
                     CardsSessionView(pack: nil)
                 } label: {
                     HabloCard {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Patterns and tricks")
+                        HStack(spacing: 12) {
+                            Image(systemName: "rectangle.on.rectangle.angled")
+                                .font(.title2)
+                                .foregroundStyle(palette.accent)
+                            Text("Patterns")
                                 .font(.title2)
                                 .foregroundStyle(palette.ink)
-                            Text("Cognate rules, endings, and the verb families. This is the main path.")
-                                .font(.subheadline)
+                            Spacer()
+                            Image(systemName: "chevron.right")
                                 .foregroundStyle(palette.muted)
                         }
                     }
                 }
                 .buttonStyle(.plain)
 
-                Text("Vocab lists")
+                Text("Vocab")
                     .font(.headline)
                     .padding(.top, 8)
-                Text("Animals, food, the house, repairs. Off unless you want the list.")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.muted)
 
                 ForEach(VocabCatalog.packs) { pack in
                     HabloCard {
                         VStack(alignment: .leading, spacing: 10) {
                             Toggle(isOn: binding(for: pack.id)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(pack.title)
-                                        .foregroundStyle(palette.ink)
-                                    Text(pack.blurb)
-                                        .font(.caption)
-                                        .foregroundStyle(palette.muted)
-                                }
+                                Text(pack.title)
+                                    .foregroundStyle(palette.ink)
                             }
                             if enabled.contains(pack.id) {
-                                NavigationLink("Practice \(pack.title)") {
+                                NavigationLink("Practice") {
                                     CardsSessionView(pack: pack)
                                 }
                                 .font(.body.weight(.medium))
@@ -96,7 +87,7 @@ struct CardsSessionView: View {
                 } else if let exercise = model.current {
                     card(exercise)
                 } else {
-                    Text("Nothing is queued.")
+                    Text("None yet")
                         .foregroundStyle(palette.muted)
                 }
             }
@@ -109,84 +100,125 @@ struct CardsSessionView: View {
             model.load(store: ProgressStore(context: context), pack: pack)
         }
         .onDisappear {
+            model.stopListening()
             model.commit(store: ProgressStore(context: context), pack: pack)
         }
     }
 
     private func card(_ exercise: Exercise) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Card \(model.index + 1) of \(model.exercises.count)")
-                .font(.subheadline)
-                .foregroundStyle(palette.muted)
-            Text(exercise.prompt)
-                .font(HabloFont.spanish(.title2))
-                .foregroundStyle(palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(exercise.hint)
-                .font(.subheadline)
-                .foregroundStyle(palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 18) {
+            if let pattern = model.introPattern {
+                Text(pattern.title)
+                    .font(.system(.title, design: .rounded).weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                Text(pattern.summary)
+                    .font(.system(.body, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Go") { model.dismissIntro() }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Text(cue(exercise))
+                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(question(for: exercise))
+                    .font(.system(.title3, design: .rounded))
+                    .foregroundStyle(palette.muted)
 
-            if model.feedback == nil {
-                if exercise.prefersTyping && !model.showChoices {
+                if exercise.prefersTyping && !model.showChoices && model.feedback == nil {
                     TextField("Your answer", text: $model.draft)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     AccentKeys { model.draft.append($0) }
-                    Button("Check") { model.submit(store: ProgressStore(context: context)) }
-                        .buttonStyle(.borderedProminent)
-                    Button("Show choices") { model.showChoices = true }
-                        .foregroundStyle(palette.muted)
+                    HStack {
+                        Button("Check") { model.submit(store: ProgressStore(context: context)) }
+                            .buttonStyle(.borderedProminent)
+                        Button(model.hearing ? "Listening" : "Say it") {
+                            model.listen(store: ProgressStore(context: context))
+                        }
+                        .disabled(model.hearing)
+                        Button("Choices") { model.showChoices = true }
+                            .foregroundStyle(palette.muted)
+                    }
                 } else {
                     ForEach(exercise.choices, id: \.self) { choice in
                         Button(choice) {
-                            model.choose(choice, store: ProgressStore(context: context))
+                            if model.feedback == nil {
+                                model.choose(choice, store: ProgressStore(context: context))
+                            }
                         }
                         .font(HabloFont.spanish(.title3))
+                        .foregroundStyle(choiceInk(choice, exercise: exercise))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(choiceFill(choice, exercise: exercise), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.line))
+                        .disabled(model.feedback != nil)
+                    }
+                    if model.feedback == nil {
+                        Button(model.hearing ? "Listening" : "Say it") {
+                            model.listen(store: ProgressStore(context: context))
+                        }
+                        .disabled(model.hearing)
                     }
                 }
-            } else {
-                feedback(exercise)
+
+                if model.feedback != nil {
+                    Text(exercise.explanation)
+                        .font(.system(.body, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(model.index + 1 >= model.exercises.count ? "Finish" : "Continue") {
+                        model.advance(store: ProgressStore(context: context), pack: pack)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
         }
     }
 
-    private func feedback(_ exercise: Exercise) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            switch model.feedback {
-            case .right:
-                Text("That's it.")
-                    .font(.title3)
-                    .foregroundStyle(palette.solid)
-            case .wrong(let answer):
-                Text(answer)
-                    .font(HabloFont.spanish(.title2))
-                    .foregroundStyle(palette.ink)
-            case nil:
-                EmptyView()
-            }
-            Text(exercise.explanation)
-                .foregroundStyle(palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(model.index + 1 >= model.exercises.count ? "Finish" : "Continue") {
-                model.advance(store: ProgressStore(context: context), pack: pack)
-            }
-            .buttonStyle(.borderedProminent)
+    private func cue(_ exercise: Exercise) -> String {
+        let lines = exercise.prompt
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard let last = lines.last else { return exercise.prompt }
+        return String(last)
+    }
+
+    private func question(for exercise: Exercise) -> String {
+        let line = cue(exercise)
+        if line.contains("___") || line.contains("¿") { return "¿En español?" }
+        if exercise.patternID != nil || exercise.prefersTyping { return "How do you say this in Spanish?" }
+        return "What does this mean?"
+    }
+
+    private func choiceFill(_ choice: String, exercise: Exercise) -> Color {
+        guard model.feedback != nil else { return palette.card }
+        if AnswerCheck.accepts(choice, answers: exercise.answers) {
+            return Color(red: 0.22, green: 0.48, blue: 0.32)
         }
+        if choice == model.picked {
+            return palette.bright
+        }
+        return palette.card
+    }
+
+    private func choiceInk(_ choice: String, exercise: Exercise) -> Color {
+        guard model.feedback != nil else { return palette.ink }
+        if AnswerCheck.accepts(choice, answers: exercise.answers) || choice == model.picked {
+            return palette.accentInk
+        }
+        return palette.ink
     }
 
     private var summary: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(model.correct) of \(model.exercises.count) came back easily.")
+            Text("\(model.correct) of \(model.exercises.count)")
                 .font(.title2)
                 .foregroundStyle(palette.ink)
-            Text("The shaky ones stay on the list. Come back whenever.")
-                .foregroundStyle(palette.muted)
             Button("Done") { dismiss() }
                 .buttonStyle(.borderedProminent)
         }
@@ -200,12 +232,17 @@ final class CardsSessionModel: ObservableObject {
     @Published var draft = ""
     @Published var showChoices = false
     @Published var feedback: Feedback?
+    @Published var picked: String?
+    @Published var hearing = false
     @Published var correct = 0
     @Published var finished = false
+    @Published private var introduced: Set<String> = []
 
     private let started = Date()
+    private let capture = SpeechCapture()
     private var loaded = false
     private var saved = false
+    private var listenTask: Task<Void, Never>?
     private var tallies: [String: Tally] = [:]
 
     private struct Tally {
@@ -221,6 +258,17 @@ final class CardsSessionModel: ObservableObject {
 
     var current: Exercise? {
         exercises.indices.contains(index) ? exercises[index] : nil
+    }
+
+    var introPattern: LearningPattern? {
+        guard let id = current?.patternID, !introduced.contains(id) else { return nil }
+        return Curriculum.pattern(id: id)
+    }
+
+    func dismissIntro() {
+        if let id = current?.patternID {
+            introduced.insert(id)
+        }
     }
 
     func load(store: ProgressStore, pack: VocabPack?) {
@@ -255,13 +303,61 @@ final class CardsSessionModel: ObservableObject {
     }
 
     func choose(_ choice: String, store: ProgressStore) {
+        picked = choice
         draft = choice
         showChoices = true
         submit(store: store)
     }
 
+    func listen(store: ProgressStore) {
+        guard feedback == nil, !hearing else { return }
+        hearing = true
+        listenTask?.cancel()
+        listenTask = Task {
+            let ready = await capture.prepare()
+            guard ready, !Task.isCancelled else {
+                hearing = false
+                return
+            }
+            do {
+                try capture.start()
+            } catch {
+                hearing = false
+                return
+            }
+            var last = ""
+            var stable = 0
+            for _ in 0..<16 {
+                if Task.isCancelled { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                let current = capture.transcript
+                if current == last { stable += 1 } else { last = current; stable = 0 }
+                if stable >= 3, !last.isEmpty { break }
+            }
+            let text = capture.transcript
+            capture.stop()
+            hearing = false
+            guard !Task.isCancelled, feedback == nil, let exercise = current else { return }
+            if let match = exercise.choices.first(where: {
+                AnswerCheck.spokenMatch(transcript: text, choice: $0) || AnswerCheck.accepts(text, answers: [$0])
+            }) {
+                choose(match, store: store)
+            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft = text
+                submit(store: store)
+            }
+        }
+    }
+
+    func stopListening() {
+        listenTask?.cancel()
+        capture.stop()
+        hearing = false
+    }
+
     func advance(store: ProgressStore, pack: VocabPack?) {
         feedback = nil
+        picked = nil
         draft = ""
         showChoices = false
         if index + 1 >= exercises.count {

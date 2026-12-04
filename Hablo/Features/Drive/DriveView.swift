@@ -52,7 +52,7 @@ struct DriveView: View {
             }
 
             if model.offlineNote {
-                Text("Offline tutor.")
+                Text("Offline")
                     .font(.footnote)
                     .foregroundStyle(palette.muted)
             }
