@@ -84,10 +84,13 @@ enum HabloAudioSession {
 
     static func conversation() {
         let session = AVAudioSession.sharedInstance()
+        // Bit 0x4 is AllowBluetooth / AllowBluetoothHFP. The HFP name is not in the
+        // Xcode 16.4 SDK that CI uses, and the older name is deprecated later.
+        let handsFree = AVAudioSession.CategoryOptions(rawValue: 1 << 2)
         try? session.setCategory(
             .playAndRecord,
             mode: .spokenAudio,
-            options: [.allowBluetoothHFP, .defaultToSpeaker, .duckOthers]
+            options: [handsFree, .defaultToSpeaker, .duckOthers]
         )
         try? session.setActive(true)
     }
