@@ -96,7 +96,7 @@ enum ProgressEngine {
         let shaky = rows.filter { $0.band == .shaky }.map(\.name)
         let started = rows.contains { $0.band != .notYet }
         if !started {
-            return "Nothing is marked yet. A short card session draws the picture."
+            return "Nothing is marked yet."
         }
         if solid.count == 1, shaky.count == 1 {
             return "\(solid[0]) solid; \(shaky[0].lowercased()) shaky."
@@ -109,7 +109,7 @@ enum ProgressEngine {
             parts.append("\(join(shaky)) shaky")
         }
         if parts.isEmpty {
-            return "Things are in motion. Nothing is solid yet, and nothing is shaky enough to single out."
+            return "In motion."
         }
         if parts.count == 2 {
             return "\(capitalize(parts[0])); \(parts[1])."
@@ -119,9 +119,9 @@ enum ProgressEngine {
 
     static func recommendation(nextPatternName: String?) -> String {
         guard let nextPatternName else {
-            return "The core patterns are in good shape. A story or a drive conversation will keep them in use."
+            return "In good shape."
         }
-        return "Next: \(nextPatternName). Cards start there, and the other modes follow."
+        return "Next: \(nextPatternName)."
     }
 
     private static func join(_ names: [String]) -> String {

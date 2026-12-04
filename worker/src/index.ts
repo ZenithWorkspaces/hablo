@@ -1,4 +1,4 @@
-import { chatPrompt, lessonFeedbackPrompt, lessonPlanPrompt, storyPrompt } from "./prompts"
+import { chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, storyPrompt } from "./prompts"
 
 const MAX_BODY = 100_000
 const BANNED = ["vosotros", "vosotras", " vale ", " guay ", " ordenador ", " coger "]
@@ -33,6 +33,7 @@ export default {
       if (url.pathname === "/v1/tts") return await speech(payload, env)
       if (url.pathname === "/v1/lesson/plan") return await lessonPlan(payload, env)
       if (url.pathname === "/v1/lesson/feedback") return await lessonFeedback(payload, env)
+      if (url.pathname === "/v1/lesson/aside") return await lessonAside(payload, env)
       return json({ error: "not_found" }, 404)
     } catch (error) {
       console.log(JSON.stringify({
@@ -76,10 +77,10 @@ async function chat(payload: Record<string, unknown>, env: Env): Promise<Respons
 }
 
 async function lessonPlan(payload: Record<string, unknown>, env: Env): Promise<Response> {
-  const content = await complete(env, lessonPlanPrompt(), JSON.stringify({ context: payload.context ?? {} }), 0.4, 900)
+  const content = await complete(env, lessonPlanPrompt(), JSON.stringify({ context: payload.context ?? {} }), 0.4, 1600)
   const parsed = parseJson(content)
   if (!parsed || !validLesson(parsed)) return json({ error: "lesson_rejected" }, 502)
-  return json(parsed)
+  return json(normalizePlan(parsed))
 }
 
 async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promise<Response> {
@@ -88,18 +89,73 @@ async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promi
     step: payload.step ?? {},
     transcript: payload.transcript ?? "",
     attempt: payload.attempt ?? 0,
-  }), 0.3, 300)
+  }), 0.3, 500)
   const parsed = parseJson(content)
   if (!parsed || typeof parsed.say !== "string" || banned(parsed.say)) {
     return json({ error: "feedback_rejected" }, 502)
   }
-  const quality = typeof parsed.quality === "number" ? parsed.quality : 3
-  return json({
-    say: parsed.say,
-    advance: Boolean(parsed.advance),
+  return json(normalizeTurn(parsed, true))
+}
+
+async function lessonAside(payload: Record<string, unknown>, env: Env): Promise<Response> {
+  const content = await complete(env, lessonAsidePrompt(), JSON.stringify({
+    context: payload.context ?? {},
+    step: payload.step ?? {},
+    transcript: payload.transcript ?? "",
+    kind: payload.kind ?? "free",
+  }), 0.3, 400)
+  const parsed = parseJson(content)
+  if (!parsed || typeof parsed.say !== "string" || banned(parsed.say)) {
+    return json({ error: "aside_rejected" }, 502)
+  }
+  const turn = normalizeTurn(parsed, false)
+  turn.advance = false
+  turn.quality = 0
+  return json(turn)
+}
+
+function normalizePlan(value: Record<string, unknown>): Record<string, unknown> {
+  const patternID = typeof value.patternID === "string" ? value.patternID : ""
+  const steps = (value.steps as Array<Record<string, unknown>>).map((step, index) => ({
+    id: typeof step.id === "string" && step.id ? step.id : String(index + 1),
+    kind: step.kind,
+    say: step.say,
+    expect: typeof step.expect === "string" ? step.expect : "",
+    patternID: typeof step.patternID === "string" && step.patternID ? step.patternID : patternID,
+    meaning: typeof step.meaning === "string" ? step.meaning : "",
+    speech: cleanSpeech(step.speech),
+  }))
+  return {
+    id: typeof value.id === "string" ? value.id : "lesson-1",
+    title: value.title,
+    patternID,
+    focusTopic: typeof value.focusTopic === "string" ? value.focusTopic : "",
+    steps,
+  }
+}
+
+function normalizeTurn(value: Record<string, unknown>, keepAdvance: boolean): Record<string, unknown> {
+  const quality = typeof value.quality === "number" ? value.quality : 3
+  return {
+    say: value.say,
+    advance: keepAdvance ? Boolean(value.advance) : false,
     quality,
-    note: typeof parsed.note === "string" ? parsed.note : null,
-  })
+    note: typeof value.note === "string" ? value.note : null,
+    meaning: typeof value.meaning === "string" ? value.meaning : "",
+    speech: cleanSpeech(value.speech),
+  }
+}
+
+function cleanSpeech(value: unknown): Array<{ text: string, language: string }> {
+  if (!Array.isArray(value)) return []
+  const pieces: Array<{ text: string, language: string }> = []
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue
+    const row = item as Record<string, unknown>
+    if (typeof row.text !== "string" || !row.text.trim()) continue
+    pieces.push({ text: row.text, language: row.language === "es" ? "es" : "en" })
+  }
+  return pieces
 }
 
 function validLesson(value: Record<string, unknown>): boolean {

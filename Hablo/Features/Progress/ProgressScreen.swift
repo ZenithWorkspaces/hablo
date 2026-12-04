@@ -10,10 +10,6 @@ struct ProgressScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Text("Cards are what mark a pattern solid or shaky. Listening and conversation follow that list.")
-                    .foregroundStyle(palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-
                 ForEach(families, id: \.self) { family in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(family)
@@ -24,10 +20,6 @@ struct ProgressScreen: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.title)
                                         .foregroundStyle(palette.ink)
-                                    Text(row.summary)
-                                        .font(.caption)
-                                        .foregroundStyle(palette.muted)
-                                        .lineLimit(2)
                                 }
                                 Spacer(minLength: 12)
                                 Text(row.band.title)
@@ -99,7 +91,7 @@ struct ProgressScreen: View {
         }.count
         let touched = vocab.filter { $0.reviewCount > 0 }.count
         if touched == 0 {
-            return "No list words yet. Vocab packs stay off until you turn one on."
+            return "No list words yet."
         }
         return "\(solid) solid, \(touched) practiced."
     }

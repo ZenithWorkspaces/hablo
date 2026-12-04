@@ -12,7 +12,7 @@ struct ChatView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         if model.offlineNote {
-                            Text("Using the offline tutor.")
+                            Text("Offline")
                                 .font(.footnote)
                                 .foregroundStyle(palette.muted)
                         }

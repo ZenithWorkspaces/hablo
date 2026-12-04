@@ -30,17 +30,19 @@ struct TutorView: View {
             }
             .buttonStyle(.plain)
 
-            if (model.showWords || !handsFree) && !model.caption.isEmpty {
-                Text(model.caption)
-                    .font(HabloFont.spanish(.title3))
-                    .foregroundStyle(palette.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let note = model.note, model.showWords || !handsFree {
-                Text(note)
-                    .font(.system(.subheadline, design: .rounded))
-                    .foregroundStyle(palette.bright)
+            if model.showWords {
+                if !model.promptSpanish.isEmpty {
+                    Text(model.promptSpanish)
+                        .font(HabloFont.spanish(.title))
+                        .foregroundStyle(palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !model.meaning.isEmpty {
+                    Text(model.meaning)
+                        .font(.system(.title3, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             if model.phase == .needsTyping {
                 TextField("Say it here", text: $model.draft)
@@ -51,15 +53,19 @@ struct TutorView: View {
                     .buttonStyle(.borderedProminent)
             }
             if model.offlineNote {
-                Text("Offline lesson.")
+                Text("Offline")
                     .font(.system(.footnote, design: .rounded))
                     .foregroundStyle(palette.muted)
             }
-            HStack {
+            HStack(spacing: 16) {
+                Button("Repeat") { model.repeatLine() }
+                    .font(.system(.body, design: .rounded))
+                Button("Slower") { model.slower() }
+                    .font(.system(.body, design: .rounded))
+                Spacer()
                 Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
                     .font(.system(.body, design: .rounded))
                     .foregroundStyle(palette.muted)
-                Spacer()
                 Button("End") { model.end(store: ProgressStore(context: context)) }
                     .font(.system(.title3, design: .rounded))
                     .foregroundStyle(palette.accent)
@@ -88,17 +94,17 @@ final class LessonSession: ObservableObject {
 
     @Published var phase: Phase = .ready
     @Published var status = "Ready"
-    @Published var caption = ""
-    @Published var note: String?
+    @Published var promptSpanish = ""
+    @Published var meaning = ""
     @Published var showWords = false
     @Published var draft = ""
     @Published var offlineNote = false
     @Published var finished = false
-    @Published var closing = "Whenever you want another."
+    @Published var closing = ""
 
     let handsFree: Bool
     private let speech = SpeechPlayback()
-    private let capture = SpeechCapture()
+    private let capture = SpeechCapture(localeIdentifier: "en-US")
     private var loop: Task<Void, Never>?
     private var listenWait: CheckedContinuation<String, Never>?
     private var typeWait: CheckedContinuation<String, Never>?
@@ -106,6 +112,8 @@ final class LessonSession: ObservableObject {
     private var started = Date()
     private var ended = false
     private var didRun = false
+    private var replay = false
+    private var slow = false
 
     init(handsFree: Bool) {
         self.handsFree = handsFree
@@ -145,7 +153,18 @@ final class LessonSession: ObservableObject {
     func sendTyped() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
-        resume(text: text, typed: true)
+        resume(text: text)
+    }
+
+    func repeatLine() {
+        replay = true
+        interruptWait()
+    }
+
+    func slower() {
+        speech.rate = max(0.32, speech.rate * 0.82)
+        slow = true
+        interruptWait()
     }
 
     func end(store: ProgressStore) {
@@ -171,6 +190,8 @@ final class LessonSession: ObservableObject {
 
     private func run(store: ProgressStore) async {
         HabloAudioSession.conversation()
+        replay = false
+        slow = false
         let allowed = await capture.prepare()
         if !allowed { capture.markUnavailable() }
         if Task.isCancelled || ended { return }
@@ -180,23 +201,50 @@ final class LessonSession: ObservableObject {
         var scores: [Int] = []
         for step in planned.plan.steps {
             if Task.isCancelled || ended { return }
-            await speak(step.say)
-            guard step.listens else { continue }
             var attempt = 0
             while !Task.isCancelled && !ended {
-                let heard = await nextUtterance()
+                show(step)
+                await speak(say: step.say, speech: step.speech)
                 if Task.isCancelled || ended { return }
+                if consumeControl() { continue }
+                let heard = await nextUtterance(emptyAfter: step.listens ? nil : 2.8)
+                if Task.isCancelled || ended { return }
+                if consumeControl() { continue }
+                let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let aside = LessonAside.detect(trimmed, expect: step.expect) {
+                    if aside == .slower {
+                        speech.rate = max(0.32, speech.rate * 0.82)
+                    }
+                    if aside == .repeatLast || aside == .slower { continue }
+                    phase = .thinking
+                    status = "One moment"
+                    let result = await TutorRouter.lessonAside(
+                        step: step,
+                        transcript: trimmed,
+                        kind: aside,
+                        context: store.learnerContext()
+                    )
+                    if result.usedOffline { offlineNote = true }
+                    show(result.turn, fallback: step)
+                    await speak(say: result.turn.say, speech: result.turn.speech)
+                    continue
+                }
+                if trimmed.isEmpty {
+                    if step.listens { continue }
+                    break
+                }
+                if !step.listens { break }
                 phase = .thinking
                 status = "One moment"
                 let result = await TutorRouter.lessonFeedback(
                     step: step,
-                    transcript: heard,
+                    transcript: trimmed,
                     attempt: attempt,
                     context: store.learnerContext()
                 )
                 if result.usedOffline { offlineNote = true }
-                note = result.turn.note
-                await speak(result.turn.say)
+                show(result.turn, fallback: step)
+                await speak(say: result.turn.say, speech: result.turn.speech)
                 if result.turn.advance {
                     if result.turn.quality > 0 { scores.append(result.turn.quality) }
                     break
@@ -213,23 +261,54 @@ final class LessonSession: ObservableObject {
             startedAt: started,
             summary: "\(planned.plan.title). \(context.focusTopic)."
         )
-        closing = "\(planned.plan.title) is on the list."
+        closing = planned.plan.title
         finished = true
         phase = .done
         status = "Done"
         HabloAudioSession.end()
     }
 
-    private func speak(_ text: String) async {
-        phase = .speaking
-        status = "Speaking"
-        caption = text
-        let audio = await TutorRouter.audio(for: text)
-        await speech.speak(text, audio: audio)
+    private func show(_ step: LessonStep) {
+        promptSpanish = step.expect
+        meaning = step.meaning
     }
 
-    private func nextUtterance() async -> String {
+    private func show(_ turn: LessonTurn, fallback: LessonStep) {
+        if !turn.meaning.isEmpty { meaning = turn.meaning }
+        else if meaning.isEmpty { meaning = fallback.meaning }
+        if !fallback.expect.isEmpty { promptSpanish = fallback.expect }
+    }
+
+    private func speak(say: String, speech bits: [SpeechBit]) async {
+        phase = .speaking
+        status = "Speaking"
+        let audio = await TutorRouter.audio(for: say)
+        if let audio, !audio.isEmpty {
+            await speech.speak(say, audio: audio)
+        } else if bits.isEmpty {
+            await speech.speak(say, language: Self.voiceLanguage(say))
+        } else {
+            await speech.speak(pieces: bits)
+        }
+    }
+
+    private static func voiceLanguage(_ text: String) -> String {
+        if text.range(of: "[áéíóúñ¿¡]", options: .regularExpression) != nil { return "es" }
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "es_MX"))
+        let spanish = ["hoy ", "repite", "estas ", "otra vez", "bien.", "casi.", "se dice"]
+        return spanish.contains { folded.hasPrefix($0) } ? "es" : "en"
+    }
+
+    private func consumeControl() -> Bool {
+        let again = replay || slow
+        replay = false
+        slow = false
+        return again
+    }
+
+    private func nextUtterance(emptyAfter: TimeInterval?) async -> String {
         if !capture.isAvailable {
+            guard emptyAfter == nil else { return "" }
             phase = .needsTyping
             status = "Type it"
             return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
@@ -242,24 +321,31 @@ final class LessonSession: ObservableObject {
             listenWait = wait
             do {
                 try capture.start()
-                armSilence()
+                armSilence(emptyAfter: emptyAfter)
             } catch {
                 capture.markUnavailable()
-                resume(text: "", typed: false)
+                resume(text: "")
             }
         }
     }
 
-    private func armSilence() {
+    private func armSilence(emptyAfter: TimeInterval?) {
         silence?.cancel()
         silence = Task {
             var last = ""
             var stable = 0
+            var ticks = 0
+            let emptyLimit = emptyAfter.map { max(1, Int($0 / 0.4)) }
             while !Task.isCancelled && phase == .listening {
                 try? await Task.sleep(nanoseconds: 400_000_000)
+                ticks += 1
                 let current = capture.transcript
                 if current == last { stable += 1 } else { last = current; stable = 0 }
                 if stable >= 3, !last.isEmpty {
+                    finishListening()
+                    return
+                }
+                if let emptyLimit, ticks >= emptyLimit, last.isEmpty {
                     finishListening()
                     return
                 }
@@ -271,11 +357,20 @@ final class LessonSession: ObservableObject {
         silence?.cancel()
         let text = capture.transcript
         capture.stop()
-        resume(text: text, typed: false)
+        resume(text: text)
     }
 
-    private func resume(text: String, typed: Bool) {
-        if typed, let wait = typeWait {
+    private func interruptWait() {
+        speech.stop()
+        capture.stop()
+        silence?.cancel()
+        if listenWait != nil || typeWait != nil {
+            resume(text: "")
+        }
+    }
+
+    private func resume(text: String) {
+        if let wait = typeWait {
             typeWait = nil
             wait.resume(returning: text)
         }
@@ -286,6 +381,6 @@ final class LessonSession: ObservableObject {
     }
 
     private func releaseWaits() {
-        resume(text: "", typed: true)
+        resume(text: "")
     }
 }

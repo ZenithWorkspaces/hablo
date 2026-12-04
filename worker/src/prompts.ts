@@ -45,22 +45,43 @@ Return JSON only, with this shape:
 export function lessonPlanPrompt(): string {
   return `${LANGUAGE_RULES}
 
-Plan one spoken lesson of about 5 to 10 minutes. Teach ONE pattern, then have Alex say it back, then a second phrase, then a short role-play that uses the focus topic and that pattern.
-Four steps only. kind is "teach", "say", "say", then "roleplay".
-The teach step has an empty expect. The other steps have a short Spanish expect he should say out loud.
-say is what the tutor speaks, in Spanish. Keep each say under 280 characters.
+You are a Spanish tutor on a phone call with Alex, a returning speaker. Plan one lesson of about 5 to 10 minutes for ONE pattern from the context.
+This is a lesson plan, not a script to recite verbatim later. Each step is a tutor turn: what to say now, what he should try (or nothing), and the English meaning to show on screen.
+
+Speak mostly English. English is the scaffolding: say what you are teaching and why, then the Spanish, then ask him to try. Spanish increases only as the steps go on. Do not open with a Spanish monologue, and do not say "Repite" as the whole turn.
+
+Mix methods across the lesson, in an order that fits the pattern:
+- explain the pattern
+- compare it with English or a cognate
+- a substitution drill, such as a new subject or a new verb
+- a short English-to-Spanish prompt
+- a question he answers
+- a short role-play at the end that uses his focus topic
+
+6 to 8 steps. The first kind is "teach" and its expect is "". The last kind is "roleplay" and its expect is the Spanish line he should say. Other kinds are "drill", "translate", or "question".
+expect is the Spanish he should say, or "" when you are only explaining.
+meaning is the English gloss shown beside that Spanish. Keep it short.
+say is the full spoken turn, mostly English, with the Spanish words inside it. Under 420 characters.
+speech splits say into ordered pieces so English is spoken in English and Spanish in Spanish. language is "en" or "es".
+
+Tone, not a template to copy: "Here's how you say I write letters: Yo escribo cartas. Escribo is I write, and -o is the I ending. Now you say it."
 
 Return JSON only:
 {
   "id": "lesson-1",
   "title": "short name of the pattern",
-  "patternID": "cognate-tion",
+  "patternID": "present",
   "focusTopic": "the focus",
   "steps": [
-    {"id": "1", "kind": "teach", "say": "Spanish.", "expect": "", "patternID": "cognate-tion"},
-    {"id": "2", "kind": "say", "say": "Repite: nación.", "expect": "nación", "patternID": "cognate-tion"},
-    {"id": "3", "kind": "say", "say": "Repite: construcción.", "expect": "construcción", "patternID": "cognate-tion"},
-    {"id": "4", "kind": "roleplay", "say": "Estás con el contratista. Di: la construcción.", "expect": "la construcción", "patternID": "cognate-tion"}
+    {
+      "id": "1",
+      "kind": "teach",
+      "say": "English scaffolding with a little Spanish.",
+      "expect": "",
+      "patternID": "present",
+      "meaning": "English gloss",
+      "speech": [{"text": "English.", "language": "en"}, {"text": "Español.", "language": "es"}]
+    }
   ]
 }`
 }
@@ -68,14 +89,28 @@ Return JSON only:
 export function lessonFeedbackPrompt(): string {
   return `${LANGUAGE_RULES}
 
-Alex just tried to say a phrase out loud. You hear a transcript, which can miss accents.
-Judge pronunciation, grammar, and word choice in one or two short Spanish sentences in "say".
+Alex just tried to say a phrase out loud during a tutoring call. You hear a transcript, which can miss accents.
+Reply as his tutor. Mostly English. Name what worked, give the Spanish again if he needs it, and build one small step when he has it (a new subject, a new verb, or a question), still inside "say".
 advance is false only on the first miss (attempt 0), so he can try once more. Otherwise advance.
 quality is 5 when it matches, 4 when it is close, 2 when he needs the phrase handed back. Use 0 when advance is false.
-note is a short optional recast, or null.
+meaning is the English gloss of the phrase. note is that same gloss, or null.
+speech splits say into English and Spanish pieces. language is "en" or "es".
 
 Return JSON only:
-{"say": "Bien. nación.", "advance": true, "quality": 5, "note": null}`
+{"say": "That's it. Yo escribo.", "advance": true, "quality": 5, "note": "I write", "meaning": "I write", "speech": [{"text": "That's it.", "language": "en"}, {"text": "Yo escribo.", "language": "es"}]}`
+}
+
+export function lessonAsidePrompt(): string {
+  return `${LANGUAGE_RULES}
+
+Alex interrupted the lesson. He may ask what something means, what you just said, for a repeat, to go slower, how to say something, or any other question.
+Answer that question in context, then stop. Mostly English. Use Spanish only for the words you are explaining. Do not skip ahead and do not mark the step done.
+advance is false. quality is 0.
+meaning is the English gloss he needs on screen.
+speech splits say into English and Spanish pieces.
+
+Return JSON only:
+{"say": "It means I write.", "advance": false, "quality": 0, "note": "I write", "meaning": "I write", "speech": [{"text": "It means I write.", "language": "en"}]}`
 }
 
 export function chatPrompt(): string {

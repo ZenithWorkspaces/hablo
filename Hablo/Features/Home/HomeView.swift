@@ -19,9 +19,6 @@ struct HomeView: View {
                         Text("Hola, \(profile?.name ?? "Alex").")
                             .font(HabloFont.title())
                             .foregroundStyle(palette.ink)
-                        Text("A short lesson, whenever you want.")
-                            .font(.system(.title3, design: .rounded))
-                            .foregroundStyle(palette.muted)
                     }
 
                     Button {
@@ -72,7 +69,7 @@ struct HomeView: View {
                         modeLink(
                             title: "Tutor",
                             systemImage: "person.wave.2.fill",
-                            detail: "A pattern, out loud. About 5–10 minutes.",
+                            detail: "Out loud",
                             fill: palette.accent,
                             titleInk: palette.accentInk,
                             destination: TutorView()
@@ -80,7 +77,7 @@ struct HomeView: View {
                         modeLink(
                             title: "Listen",
                             systemImage: "headphones",
-                            detail: "A short story. Tap the answers.",
+                            detail: "Stories",
                             fill: palette.bright,
                             titleInk: palette.accentInk,
                             destination: ListenLibraryView()
@@ -88,7 +85,7 @@ struct HomeView: View {
                         modeLink(
                             title: "Drive",
                             systemImage: "car.fill",
-                            detail: "Hands-free. A lesson, a story, or a chat.",
+                            detail: "Hands-free",
                             fill: palette.yellow,
                             titleInk: palette.accent,
                             destination: DriveView()
@@ -96,7 +93,7 @@ struct HomeView: View {
                         modeLink(
                             title: "Cards",
                             systemImage: "rectangle.on.rectangle.angled",
-                            detail: "The same patterns, typed or chosen.",
+                            detail: "Patterns",
                             fill: palette.card,
                             titleInk: palette.ink,
                             destination: CardsHomeView()
@@ -104,7 +101,7 @@ struct HomeView: View {
                         modeLink(
                             title: "Chat",
                             systemImage: "text.bubble.fill",
-                            detail: "Write back and forth. Corrections stay quiet.",
+                            detail: "Write",
                             fill: palette.card,
                             titleInk: palette.ink,
                             destination: ChatView()
@@ -217,8 +214,6 @@ struct FocusSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("The next sessions lean this way. They stay ordinary Spanish, not a narrow drill.")
-                        .foregroundStyle(palette.muted)
                     ForEach(Self.presets, id: \.self) { preset in
                         Button(preset) { save(preset) }
                             .font(.title3)

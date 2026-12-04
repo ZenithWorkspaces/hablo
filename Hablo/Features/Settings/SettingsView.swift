@@ -22,9 +22,6 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-                Text(profiles.first?.level.detail ?? LearnerLevel.returning.detail)
-                    .font(.footnote)
-                    .foregroundStyle(palette.muted)
             }
 
             Section("Voice") {
@@ -36,15 +33,12 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Tutor connection") {
-                Text("TestFlight already includes the tutor connection. Change these only if you want a different worker.")
-                    .font(.footnote)
-                    .foregroundStyle(palette.muted)
-                TextField("https://hablo.example.workers.dev", text: $workerURL)
+            Section("Connection") {
+                TextField("Worker URL", text: $workerURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
-                SecureField(hasToken ? "Token saved. Enter a new one to replace it." : "Access token", text: $token)
+                SecureField(hasToken ? "New token" : "Access token", text: $token)
                 Button(checking ? "Checking…" : "Save and check") {
                     Task { await saveAndCheck() }
                 }
@@ -56,11 +50,6 @@ struct SettingsView: View {
                 }
             }
 
-            Section("On this phone") {
-                Text("Without a connection, Hablo still runs: card sessions, four bundled stories, the on-device Spanish voice, and a scripted tutor for chat and drive.")
-                    .font(.footnote)
-                    .foregroundStyle(palette.muted)
-            }
         }
         .scrollContentBackground(.hidden)
         .background(palette.paper.ignoresSafeArea())
@@ -88,14 +77,14 @@ struct SettingsView: View {
         }
         hasToken = !AppSettings.accessToken.isEmpty
         guard AppSettings.hasWorker else {
-            status = "No https address yet. Offline mode stays on."
+            status = "Offline"
             return
         }
         do {
             let ok = try await ProxyTutor.health()
-            status = ok ? "Connected." : "The worker answered, but it is not ready."
+            status = ok ? "Connected" : "Not ready"
         } catch {
-            status = "Could not reach that address, or the token was refused."
+            status = "Couldn't reach it"
         }
     }
 }

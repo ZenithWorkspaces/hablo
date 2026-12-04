@@ -69,6 +69,20 @@ enum TutorRouter {
         }
         return (fallback, true)
     }
+
+    static func lessonAside(step: LessonStep, transcript: String, kind: LessonAside, context: LearnerContext) async -> (turn: LessonTurn, usedOffline: Bool) {
+        let fallback = OfflineLesson.aside(kind: kind, step: step, transcript: transcript)
+        guard AppSettings.hasWorker else { return (fallback, false) }
+        do {
+            let turn = try await ProxyTutor.lessonAside(step: step, transcript: transcript, kind: kind.rawValue, context: context)
+            if LanguageRules.violations(in: turn.say).isEmpty, !turn.say.isEmpty {
+                return (turn, false)
+            }
+        } catch {
+            // On-device answer below.
+        }
+        return (fallback, true)
+    }
 }
 
 enum ProxyTutor {
@@ -97,6 +111,19 @@ enum ProxyTutor {
     static func lessonPlan(context: LearnerContext) async throws -> LessonPlan {
         struct Body: Encodable { var context: LearnerContext }
         return try await post(path: "v1/lesson/plan", body: Body(context: context))
+    }
+
+    static func lessonAside(step: LessonStep, transcript: String, kind: String, context: LearnerContext) async throws -> LessonTurn {
+        struct Body: Encodable {
+            var step: LessonStep
+            var transcript: String
+            var kind: String
+            var context: LearnerContext
+        }
+        return try await post(
+            path: "v1/lesson/aside",
+            body: Body(step: step, transcript: transcript, kind: kind, context: context)
+        )
     }
 
     static func lessonFeedback(step: LessonStep, transcript: String, attempt: Int, context: LearnerContext) async throws -> LessonTurn {

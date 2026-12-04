@@ -19,7 +19,9 @@ final class LessonTests: XCTestCase {
         XCTAssertTrue(LessonValidator.isValid(plan))
         XCTAssertEqual(plan.steps.first?.kind, "teach")
         XCTAssertEqual(plan.steps.last?.kind, "roleplay")
+        XCTAssertTrue(plan.steps.first?.say.contains("Now you say") == true)
         XCTAssertTrue(plan.steps.last?.say.contains("contratista") == true || plan.steps.last?.say.contains("gotera") == true)
+        XCTAssertFalse(plan.steps.contains { $0.say.contains("Repite:") })
         XCTAssertTrue(LanguageRules.violations(in: plan.steps.flatMap { [$0.say, $0.expect] }).isEmpty)
     }
 
@@ -40,6 +42,24 @@ final class LessonTests: XCTestCase {
         XCTAssertEqual(BuildDefaults.usable("  "), "")
         XCTAssertEqual(BuildDefaults.usable("$(HABLO_WORKER_URL)"), "")
         XCTAssertEqual(BuildDefaults.usable(" https://hablo-proxy.zenithworkspaces.workers.dev "), "https://hablo-proxy.zenithworkspaces.workers.dev")
+    }
+
+    func testInterruptionsDoNotCountAsAnswers() {
+        XCTAssertEqual(LessonAside.detect("what does that mean", expect: "nación"), .meaning)
+        XCTAssertEqual(LessonAside.detect("repeat that", expect: "nación"), .repeatLast)
+        XCTAssertEqual(LessonAside.detect("slower please", expect: "nación"), .slower)
+        XCTAssertEqual(LessonAside.detect("how do you say letters", expect: "cartas"), .howToSay)
+        XCTAssertEqual(LessonAside.detect("why is the ending o?", expect: "escribo"), .free)
+        XCTAssertNil(LessonAside.detect("nacion", expect: "nación"))
+    }
+
+    func testLegacyLessonTurnStillDecodes() throws {
+        let json = #"{"say":"Bien.","advance":true,"quality":5,"note":null}"#
+        let turn = try JSONDecoder().decode(LessonTurn.self, from: Data(json.utf8))
+        XCTAssertEqual(turn.say, "Bien.")
+        XCTAssertTrue(turn.advance)
+        XCTAssertEqual(turn.meaning, "")
+        XCTAssertTrue(turn.speech.isEmpty)
     }
 
     func testSessionQuality() {

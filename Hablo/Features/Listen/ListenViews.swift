@@ -14,11 +14,8 @@ struct ListenLibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Short stories at your level. The audio pauses for a tap. You do not need to speak.")
-                    .foregroundStyle(palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
                 if offlineNote {
-                    Text("The connection did not return a story. This one is on the phone.")
+                    Text("On this phone")
                         .font(.subheadline)
                         .foregroundStyle(palette.muted)
                 }
@@ -175,9 +172,11 @@ struct MeaningSheet: View {
             Text(word)
                 .font(HabloFont.spanish(.largeTitle))
                 .foregroundStyle(palette.ink)
-            Text(WordBank.meaning(of: word, glossary: glossary) ?? "No note for this word yet.")
-                .font(.title3)
-                .foregroundStyle(palette.muted)
+            if let meaning = WordBank.meaning(of: word, glossary: glossary) {
+                Text(meaning)
+                    .font(.title3)
+                    .foregroundStyle(palette.muted)
+            }
             Button("Close") { dismiss() }
                 .buttonStyle(.bordered)
             Spacer()
