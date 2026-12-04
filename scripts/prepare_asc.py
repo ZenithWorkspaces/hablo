@@ -20,6 +20,8 @@ import urllib.request
 
 BUNDLE_ID = "com.zenithworkspaces.hablo"
 PROFILE_NAME = "Hablo App Store CI"
+APPLE_APP_ID = "6842952348"
+APP_STORE_NAME = "Hablo de Alex"
 API = "https://api.appstoreconnect.apple.com"
 
 
@@ -190,60 +192,124 @@ def ensure_bundle_id(token: str) -> str:
     return bundle_id
 
 
-def ensure_app(token: str, bundle_resource_id: str) -> None:
+def require_existing_app(token: str) -> str:
+    """Use the app Alex already created. This key cannot create app records."""
     query = urllib.parse.urlencode({"filter[bundleId]": BUNDLE_ID, "limit": 5})
     found = follow(token, f"/v1/apps?{query}")
-    if found:
-        print(f"App record exists: {found[0]['id']} {found[0].get('attributes', {}).get('name')}")
+    matches = [
+        item for item in found
+        if (item.get("attributes") or {}).get("bundleId") == BUNDLE_ID
+    ]
+    if not matches:
+        fail(
+            f"No App Store Connect app for {BUNDLE_ID}. "
+            "This API key cannot create apps (POST /v1/apps returns 403). "
+            f"The record should already exist as '{APP_STORE_NAME}', Apple ID {APPLE_APP_ID}."
+        )
+    app = matches[0]
+    attributes = app.get("attributes") or {}
+    name = attributes.get("name") or ""
+    resource_id = app["id"]
+    print(f"Using existing app '{name}' (resource {resource_id}, bundle {BUNDLE_ID}).")
+    print(f"Expected App Store name '{APP_STORE_NAME}', Apple ID {APPLE_APP_ID}.")
+    if name != APP_STORE_NAME:
+        print(f"App Store name is '{name}'. Continuing because the bundle id matches.")
+    if resource_id == APPLE_APP_ID:
+        print(f"Resource id matches Apple ID {APPLE_APP_ID}.")
+    return resource_id
+
+
+def invite_alex(token: str, app_resource_id: str) -> None:
+    """Best-effort. A failure here must not block the upload."""
+    try:
+        _invite_alex(token, app_resource_id)
+    except SystemExit:
+        print("Could not list App Store Connect users. Skipping the internal tester invite.")
+    except Exception as error:
+        print(f"Internal tester invite failed ({error}). The upload can still proceed.")
+
+
+def _invite_alex(token: str, app_resource_id: str) -> None:
+    try:
+        users = follow(token, "/v1/users?limit=200")
+    except SystemExit:
+        print("Could not list App Store Connect users. Skipping the internal tester invite.")
         return
-    requested = os.environ.get("ASC_APP_NAME", "").strip() or "Hablo Zenith"
-    names = [requested]
-    if requested != "Hablo Zenith Workspaces":
-        names.append("Hablo Zenith Workspaces")
-    last_status = 0
-    for name in names:
-        for body in (
-            {
-                "data": {
-                    "type": "apps",
-                    "attributes": {
-                        "bundleId": BUNDLE_ID,
-                        "name": name,
-                        "primaryLocale": "en-US",
-                        "sku": "hablo-zenith-2026",
-                    },
-                    "relationships": {
-                        "bundleId": {"data": {"type": "bundleIds", "id": bundle_resource_id}},
-                    },
-                }
+    alex = None
+    for user in users:
+        attributes = user.get("attributes") or {}
+        first = str(attributes.get("firstName") or "").strip().lower()
+        last = str(attributes.get("lastName") or "").strip().lower()
+        if first == "alex" and last == "cabasso":
+            alex = user
+            break
+    if alex is None:
+        print("No App Store Connect user named Alex Cabasso. Skipping the internal tester invite.")
+        return
+    email = (alex.get("attributes") or {}).get("username")
+    if not email:
+        print(f"User {alex['id']} has no username. Skipping the internal tester invite.")
+        return
+    print(f"Found App Store Connect user Alex Cabasso ({email}).")
+    group_id = internal_group(token, app_resource_id)
+    if not group_id:
+        return
+    status, payload = api(token, "POST", "/v1/betaTesters", {
+        "data": {
+            "type": "betaTesters",
+            "attributes": {
+                "email": email,
+                "firstName": "Alex",
+                "lastName": "Cabasso",
             },
-            {
-                "data": {
-                    "type": "apps",
-                    "attributes": {
-                        "bundleId": BUNDLE_ID,
-                        "name": name,
-                        "primaryLocale": "en-US",
-                        "sku": "hablo-zenith-2026",
-                    },
-                }
+            "relationships": {
+                "betaGroups": {"data": [{"type": "betaGroups", "id": group_id}]},
             },
-        ):
-            status, payload = api(token, "POST", "/v1/apps", body)
-            last_status = status
-            if status < 400:
-                print(f"Created app record '{payload['data']['attributes'].get('name', name)}' ({payload['data']['id']})")
-                return
-            errors = json.dumps(payload)
-            if "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE" in errors and "bundleId" in errors:
-                print("App record already exists for this bundle id.")
-                return
-        print(f"App name '{name}' was not accepted. Trying another if one remains.")
-    fail(
-        "Could not create the Hablo app record. If the name is taken on the App Store, "
-        "set the Actions variable ASC_APP_NAME to a unique name and re-run. "
-        f"Last status {last_status}."
-    )
+        }
+    })
+    if status < 400:
+        print(f"Added {email} to the internal TestFlight group.")
+        return
+    if status == 409:
+        print(f"{email} is already a TestFlight tester.")
+        return
+    print(f"Could not add {email} as an internal tester (HTTP {status}). The upload can still proceed.")
+    detail = json.dumps(payload)
+    if len(detail) > 800:
+        detail = detail[:800]
+    print(detail)
+
+
+def internal_group(token: str, app_resource_id: str) -> str | None:
+    query = urllib.parse.urlencode({"filter[app]": app_resource_id, "limit": 20})
+    status, payload = api(token, "GET", f"/v1/betaGroups?{query}")
+    if status >= 400:
+        print(f"Could not list TestFlight groups (HTTP {status}).")
+        return None
+    groups = payload.get("data") or []
+    for group in groups:
+        if (group.get("attributes") or {}).get("name") == "Internal":
+            print(f"Using TestFlight group Internal ({group['id']}).")
+            return group["id"]
+    if groups:
+        chosen = groups[0]
+        print(f"Using TestFlight group {(chosen.get('attributes') or {}).get('name')} ({chosen['id']}).")
+        return chosen["id"]
+    status, payload = api(token, "POST", "/v1/betaGroups", {
+        "data": {
+            "type": "betaGroups",
+            "attributes": {"name": "Internal", "feedbackEnabled": True},
+            "relationships": {
+                "app": {"data": {"type": "apps", "id": app_resource_id}},
+            },
+        }
+    })
+    if status >= 400:
+        print(f"Could not create an internal TestFlight group (HTTP {status}).")
+        return None
+    group_id = payload["data"]["id"]
+    print(f"Created TestFlight group Internal ({group_id}).")
+    return group_id
 
 
 def matching_certificate(token: str, serial: str) -> str:
@@ -349,10 +415,11 @@ def prepare() -> None:
     serial = cert_serial_from_p12(p12_path, password)
     print(f"Distribution certificate serial {serial}")
     bundle_resource_id = ensure_bundle_id(token)
-    ensure_app(token, bundle_resource_id)
+    app_resource_id = require_existing_app(token)
     certificate_id = matching_certificate(token, serial)
     profile = ensure_profile(token, bundle_resource_id, certificate_id)
     install_profile(profile)
+    invite_alex(token, app_resource_id)
 
 
 def self_test() -> None:

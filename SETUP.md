@@ -4,7 +4,7 @@ The app compiles in GitHub Actions without any secrets. TestFlight upload does n
 
 Bundle id: `com.zenithworkspaces.hablo`
 On-device name: Hablo
-App Store record name: Hablo Zenith, so it does not collide with another app named Hablo. Override it with the Actions variable `ASC_APP_NAME` if that name is taken.
+App Store record: **Hablo de Alex**, Apple ID `6842952348`. The name Hablo was already taken on the store. The workflow uses this existing record and does not create another one.
 
 ## 1. Copy the signing secrets
 
@@ -21,9 +21,9 @@ Copy these secrets from the private `ZenithWorkspaces/tv-remote` repository. The
 | `IOS_DIST_CERT_P12_BASE64` | The Apple Distribution certificate, base64. |
 | `IOS_DIST_CERT_PASSWORD` | Password for that p12. |
 
-Do **not** copy `IOS_APPSTORE_PROFILE_BASE64`. That profile is pinned to the TV remote bundle id. Hablo's TestFlight workflow creates its own bundle id, app record, and App Store profile through the API, then signs with the shared certificate.
+Do **not** copy `IOS_APPSTORE_PROFILE_BASE64`. That profile is pinned to the TV remote bundle id. Hablo's TestFlight workflow creates its own App Store profile through the API, then signs with the shared certificate. The bundle id and the app record already exist.
 
-The API key has to be allowed to manage identifiers, profiles, and apps, not only to upload a build. The key that already uploads tv-remote can upload Hablo. If the workflow log shows `403` from `scripts/prepare_asc.py`, that key cannot create records. Make an Admin key in App Store Connect → Users and Access → Integrations, replace `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8`, and re-run.
+The API key has to be allowed to manage profiles. The key that uploads tv-remote can upload Hablo, and it can read apps, but it cannot create a new app record. That is already done. If the workflow log shows `403` from `scripts/prepare_asc.py` while creating the profile, the key cannot manage profiles. Make an Admin key in App Store Connect → Users and Access → Integrations, replace `ASC_KEY_ID`, `ASC_ISSUER_ID`, and `ASC_KEY_P8`, and re-run.
 
 ## 2. Let main upload
 
@@ -34,14 +34,14 @@ What it does:
 1. If a required secret is missing, it prints the list and stops successfully. Nothing is uploaded.
 2. It selects Xcode 26 or newer. App Store Connect rejects builds made with the iOS 18 SDK.
 3. It installs the distribution certificate into a temporary keychain.
-4. It calls `scripts/prepare_asc.py`, which creates `com.zenithworkspaces.hablo`, the app record, and a profile named `Hablo App Store CI` if they are not there yet.
+4. It calls `scripts/prepare_asc.py`, which finds the existing app **Hablo de Alex** and creates a profile named `Hablo App Store CI` if it is not there yet.
 5. It archives and uploads. The build number is the GitHub Actions run number.
 
 `ITSAppUsesNonExemptEncryption` is false, so the export-compliance question should not block the build. Hablo only uses ordinary HTTPS.
 
 ## 3. Install from TestFlight
 
-1. Open [App Store Connect](https://appstoreconnect.apple.com) and select **Hablo Zenith**.
+1. Open [App Store Connect](https://appstoreconnect.apple.com) and select **Hablo de Alex**.
 2. If Apple asks for age rating, export compliance, or a contact, answer them. The app is for one adult. It does not use encryption beyond HTTPS.
 3. Under Users and Access, make sure the Apple ID that should receive the build is on the Zenith Workspaces team.
 4. Open TestFlight → Internal Testing, and add that Apple ID to the internal group.

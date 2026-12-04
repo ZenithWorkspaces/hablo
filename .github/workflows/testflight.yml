@@ -45,7 +45,7 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "TestFlight upload skipped. Missing GitHub Actions secrets: ${missing[*]}"
             echo "Copy those secrets from the tv-remote repository. Do not copy IOS_APPSTORE_PROFILE_BASE64."
-            echo "This workflow creates the Hablo bundle id, app record, and App Store profile with the App Store Connect API."
+            echo "This workflow reuses the existing Hablo app record and creates the App Store profile with the App Store Connect API."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "Signing and App Store Connect secrets are present. Continuing to archive."
@@ -147,7 +147,6 @@ jobs:
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_APP_NAME: ${{ vars.ASC_APP_NAME }}
         run: |
           set -euo pipefail
           KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
