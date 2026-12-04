@@ -35,6 +35,13 @@ final class LessonTests: XCTestCase {
         XCTAssertEqual(hit.quality, 5)
     }
 
+    func testBakedWorkerValuesIgnoreUnsetBuildSettings() {
+        XCTAssertEqual(BuildDefaults.usable(nil), "")
+        XCTAssertEqual(BuildDefaults.usable("  "), "")
+        XCTAssertEqual(BuildDefaults.usable("$(HABLO_WORKER_URL)"), "")
+        XCTAssertEqual(BuildDefaults.usable(" https://hablo-proxy.zenithworkspaces.workers.dev "), "https://hablo-proxy.zenithworkspaces.workers.dev")
+    }
+
     func testSessionQuality() {
         XCTAssertEqual(OfflineLesson.sessionQuality([5, 5, 5]), 5)
         XCTAssertEqual(OfflineLesson.sessionQuality([2, 2]), 2)

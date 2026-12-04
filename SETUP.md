@@ -53,7 +53,7 @@ The first build can take a while to finish processing. Internal testers do not n
 
 Until this is done, the app is fully usable. Cards, four bundled stories, the iPhone's Spanish voice, on-device speech recognition, and a scripted tutor all work with no account.
 
-When you want the model and an ElevenLabs voice, deploy `worker/` and follow [worker/README.md](worker/README.md). Then in the app open Settings, paste the worker URL and the access token, and tap Save and check.
+When you want the model and an ElevenLabs voice, deploy `worker/` and follow [worker/README.md](worker/README.md). TestFlight builds read `HABLO_WORKER_URL` and `HABLO_ACCESS_TOKEN` from GitHub Actions secrets and bake them in at archive time. They are not stored in git. Settings can still replace them. The health check sends the token.
 
 Secrets that belong only on Cloudflare, never in the app and never in git:
 

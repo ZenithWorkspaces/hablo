@@ -143,7 +143,8 @@ enum ProxyTutor {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 30
-        if let token = KeychainToken.load(), !token.isEmpty {
+        let token = AppSettings.accessToken
+        if !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request

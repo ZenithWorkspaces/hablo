@@ -20,6 +20,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>HabloWorkerURL</key>
+	<string>$(HABLO_WORKER_URL)</string>
+	<key>HabloAccessToken</key>
+	<string>$(HABLO_ACCESS_TOKEN)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

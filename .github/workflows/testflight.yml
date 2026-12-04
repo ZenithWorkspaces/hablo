@@ -231,6 +231,9 @@ jobs:
 
       - name: Archive
         if: steps.gate.outputs.skip != 'true'
+        env:
+          HABLO_WORKER_URL: ${{ secrets.HABLO_WORKER_URL }}
+          HABLO_ACCESS_TOKEN: ${{ secrets.HABLO_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           xcodebuild \
@@ -246,6 +249,8 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME}" \
             OTHER_CODE_SIGN_FLAGS="--keychain ${KEYCHAIN_PATH}" \
             CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            HABLO_WORKER_URL="${HABLO_WORKER_URL}" \
+            HABLO_ACCESS_TOKEN="${HABLO_ACCESS_TOKEN}" \
             archive
 
       - name: Export and upload
