@@ -125,7 +125,8 @@ struct ProgressStore {
             level: person.level.rawValue,
             shakyPatterns: rows.filter { $0.band == .shaky }.map(\.name),
             solidPatterns: rows.filter { $0.band == .solid }.map(\.name),
-            shakyPatternIDs: patternStates().filter { ProgressEngine.band(for: $0) == .shaky }.map(\.patternID)
+            shakyPatternIDs: patternStates().filter { ProgressEngine.band(for: $0) == .shaky }.map(\.patternID),
+            knownPhrases: person.knownPhrases
         )
     }
 

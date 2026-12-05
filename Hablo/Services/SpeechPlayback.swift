@@ -8,6 +8,9 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
     private var continuation: CheckedContinuation<Void, Never>?
     private var pending: [AVSpeechUtterance] = []
     private var ignoreCancel = false
+    private var tracker: Task<Void, Never>?
+    private var pieceHandler: ((Int) -> Void)?
+    private var spokenIndex = 0
     /// Heard speed: 1, 0.75, or 0.6.
     var pace: Float = 1 {
         didSet {
@@ -29,24 +32,30 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
         synthesizer.delegate = self
     }
 
-    func speak(_ text: String, audio: Data? = nil, language: String = "es", renderedPace: Float? = nil) async {
+    func speak(
+        _ text: String,
+        audio: Data? = nil,
+        language: String = "es",
+        renderedPace: Float? = nil,
+        pieces: [SpeechBit] = [],
+        onPiece: ((Int) -> Void)? = nil
+    ) async {
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty || (audio?.isEmpty == false) else { return }
+        let spokenBits = pieces.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let bits = spokenBits.isEmpty && !cleaned.isEmpty ? [SpeechBit(text: cleaned, language: language)] : spokenBits
+        guard !cleaned.isEmpty || (audio?.isEmpty == false) || !bits.isEmpty else { return }
         lastAudio = audio
         if let renderedPace { self.renderedPace = renderedPace }
         if let audio, !audio.isEmpty {
             stop()
-            if play(data: audio, rate: SpeechPace.playerRate(desired: pace, rendered: self.renderedPace)) {
-                await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
-                    continuation = wait
-                }
+            if await playTracked(data: audio, pieces: bits, onPiece: onPiece) {
                 return
             }
         }
-        await speak(pieces: [SpeechBit(text: cleaned, language: language)])
+        await speak(pieces: bits, onPiece: onPiece)
     }
 
-    func speak(pieces: [SpeechBit]) async {
+    func speak(pieces: [SpeechBit], onPiece: ((Int) -> Void)? = nil) async {
         stop()
         let utterances = pieces.compactMap { piece -> AVSpeechUtterance? in
             let text = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,6 +67,9 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
         }
         guard let first = utterances.first else { return }
         pending = Array(utterances.dropFirst())
+        pieceHandler = onPiece
+        spokenIndex = 0
+        onPiece?(0)
         await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
             continuation = wait
             synthesizer.speak(first)
@@ -65,6 +77,9 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
     }
 
     func stop() {
+        tracker?.cancel()
+        tracker = nil
+        pieceHandler = nil
         pending.removeAll()
         if synthesizer.isSpeaking || player != nil {
             ignoreCancel = true
@@ -83,6 +98,34 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
         player.enableRate = true
         player.rate = SpeechPace.playerRate(desired: desired, rendered: renderedPace)
         return player.play()
+    }
+
+    private func playTracked(data: Data, pieces: [SpeechBit], onPiece: ((Int) -> Void)?) async -> Bool {
+        let rate = SpeechPace.playerRate(desired: pace, rendered: renderedPace)
+        guard play(data: data, rate: rate) else { return false }
+        let weights = CaptionSync.weights(for: pieces)
+        onPiece?(CaptionSync.index(fraction: 0, weights: weights))
+        tracker = Task { @MainActor in
+            var last = -1
+            while !Task.isCancelled {
+                guard let player else { return }
+                let duration = player.duration
+                let fraction = duration > 0 ? min(1, player.currentTime / duration) : 0
+                let index = CaptionSync.index(fraction: fraction, weights: weights)
+                if index != last {
+                    last = index
+                    onPiece?(index)
+                }
+                if !player.isPlaying { return }
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
+        }
+        await withCheckedContinuation { (wait: CheckedContinuation<Void, Never>) in
+            continuation = wait
+        }
+        tracker?.cancel()
+        tracker = nil
+        return true
     }
 
     private func play(data: Data, rate: Float) -> Bool {
@@ -108,7 +151,11 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
         Task { @MainActor in
             if let next = self.pending.first {
                 self.pending.removeFirst()
+                self.spokenIndex += 1
+                let index = self.spokenIndex
+                let handler = self.pieceHandler
                 synthesizer.speak(next)
+                handler?(index)
             } else {
                 self.resume()
             }
@@ -141,6 +188,27 @@ final class SpeechPlayback: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayer
             ?? AVSpeechSynthesisVoice(language: "es-US")
             ?? AVSpeechSynthesisVoice(language: "es-ES")
             ?? AVSpeechSynthesisVoice(language: "es")
+    }
+}
+
+enum CaptionSync {
+    static func weights(for pieces: [SpeechBit]) -> [Int] {
+        let weights = pieces.map { max(1, $0.text.trimmingCharacters(in: .whitespacesAndNewlines).count) }
+        return weights.isEmpty ? [1] : weights
+    }
+
+    /// Maps playback progress onto a segment. A fraction of 1 stays on the last segment.
+    static func index(fraction: Double, weights: [Int]) -> Int {
+        guard !weights.isEmpty else { return 0 }
+        let total = weights.reduce(0, +)
+        guard total > 0 else { return 0 }
+        let clamped = min(max(fraction, 0), 0.999999)
+        var walked = 0.0
+        for (offset, weight) in weights.enumerated() {
+            walked += Double(weight) / Double(total)
+            if clamped < walked { return offset }
+        }
+        return weights.count - 1
     }
 }
 

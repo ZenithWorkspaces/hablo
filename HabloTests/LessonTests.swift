@@ -23,6 +23,7 @@ final class LessonTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(keys.count, 4)
         XCTAssertEqual(plan.steps.first?.kind, "teach")
         XCTAssertEqual(plan.steps.last?.kind, "roleplay")
+        XCTAssertTrue(plan.steps.contains { AnswerCheck.normalize($0.expect) == "hablo" || $0.say.localizedCaseInsensitiveContains("hablo") })
         XCTAssertTrue(plan.steps.first?.say.contains("Now you say") == true)
         XCTAssertTrue(plan.steps.last?.say.contains("contratista") == true || plan.steps.last?.say.contains("gotera") == true)
         XCTAssertFalse(plan.steps.contains { $0.say.contains("Repite:") })
@@ -115,12 +116,72 @@ final class LessonTests: XCTestCase {
         XCTAssertEqual(LearnerLevel.adjusted(.absoluteBeginner, correct: 3, total: 3), .beginner)
         XCTAssertEqual(LearnerLevel.adjusted(.beginner, correct: 2, total: 3), .beginner)
         XCTAssertEqual(LearnerLevel.adjusted(.beginner, correct: 1, total: 3), .absoluteBeginner)
-        XCTAssertEqual(LearnerLevel.adjusted(.intermediate, correct: 3, total: 3), .intermediate)
+        XCTAssertEqual(LearnerLevel.adjusted(.intermediate, correct: 3, total: 3), .upperIntermediate)
+        XCTAssertEqual(LearnerLevel.adjusted(.upperIntermediate, correct: 1, total: 3), .intermediate)
+        XCTAssertEqual(LearnerLevel.adjusted(.advanced, correct: 3, total: 3), .advanced)
+        XCTAssertEqual(LearnerLevel.resolve("upper-intermediate"), .upperIntermediate)
+        XCTAssertEqual(LearnerLevel.resolve("advanced"), .advanced)
         XCTAssertEqual(AppSettings.defaultPace(for: .absoluteBeginner), .slow)
         XCTAssertEqual(AppSettings.defaultPace(for: .beginner), .reduced)
         XCTAssertEqual(AppSettings.defaultPace(for: .intermediate), .normal)
+        XCTAssertEqual(AppSettings.defaultPace(for: .advanced), .normal)
         XCTAssertEqual(SpeechPace.elevenSpeed(0.6), 0.7, accuracy: 0.001)
         XCTAssertEqual(SpeechPace.playerRate(desired: 0.6, rendered: 0.7), 0.6 / 0.7, accuracy: 0.001)
+    }
+
+    func testHigherLevelLessonsSkipStarterWords() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let states = Curriculum.patterns.map {
+            ReviewState.fresh(patternID: $0.id, order: $0.order, now: now)
+        }
+        let context = LearnerContext(
+            name: "Alex",
+            focusTopic: "Everyday life",
+            level: LearnerLevel.intermediate.rawValue,
+            shakyPatterns: [],
+            solidPatterns: [],
+            shakyPatternIDs: [],
+            knownPhrases: ["hablo", "soy"]
+        )
+        let plan = OfflineLesson.plan(states: states, context: context, now: now)
+        XCTAssertTrue(LessonValidator.isValid(plan))
+        let produced = plan.steps.flatMap { [$0.expect, $0.phrase] }.map { AnswerCheck.normalize($0) }
+        XCTAssertFalse(produced.contains("hablo"))
+        XCTAssertFalse(produced.contains("soy"))
+        XCTAssertFalse(produced.contains("estoy"))
+        XCTAssertFalse(plan.steps.contains { $0.patternID == "present" })
+        XCTAssertTrue(OfflineLesson.skipsPhrase("hablo", level: .beginner, known: []))
+        XCTAssertFalse(OfflineLesson.skipsPhrase("hablo", level: .absoluteBeginner, known: []))
+        XCTAssertTrue(OfflineLesson.skipsPhrase("voy a comer", level: .absoluteBeginner, known: ["voy a comer"]))
+
+        let beginner = LearnerContext(
+            name: "Alex",
+            focusTopic: "Everyday life",
+            level: LearnerLevel.beginner.rawValue,
+            shakyPatterns: [],
+            solidPatterns: [],
+            shakyPatternIDs: [],
+            knownPhrases: ["voy a comer"]
+        )
+        let easier = OfflineLesson.plan(states: states, context: beginner, now: now)
+        XCTAssertTrue(LessonValidator.isValid(easier))
+        let easierLines = easier.steps.flatMap { [$0.expect, $0.phrase] }.map { AnswerCheck.normalize($0) }
+        XCTAssertFalse(easierLines.contains("hablo"))
+        XCTAssertFalse(easierLines.contains("soy"))
+        XCTAssertFalse(easierLines.contains("voy a comer"))
+    }
+
+    func testCaptionsFollowSpeechSegments() {
+        let pieces = [
+            SpeechBit(text: "Say it with me.", language: "en"),
+            SpeechBit(text: "Ayer hablé.", language: "es")
+        ]
+        let weights = CaptionSync.weights(for: pieces)
+        XCTAssertEqual(CaptionSync.index(fraction: 0, weights: weights), 0)
+        XCTAssertEqual(CaptionSync.index(fraction: 0.2, weights: weights), 0)
+        XCTAssertEqual(CaptionSync.index(fraction: 0.95, weights: weights), 1)
+        XCTAssertEqual(CaptionSync.index(fraction: 1, weights: weights), 1)
+        XCTAssertEqual(CaptionSync.index(fraction: 0, weights: []), 0)
     }
 
     func testSessionQuality() {

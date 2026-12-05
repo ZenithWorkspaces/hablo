@@ -90,7 +90,7 @@ enum AppSettings {
         switch level {
         case .absoluteBeginner: return .slow
         case .beginner: return .reduced
-        case .upperBeginner, .intermediate: return .normal
+        case .upperBeginner, .intermediate, .upperIntermediate, .advanced: return .normal
         }
     }
 

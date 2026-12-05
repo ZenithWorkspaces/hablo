@@ -1,4 +1,4 @@
-import { canonicalLevel, chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, storyPrompt } from "./prompts"
+import { LEVEL_ORDER, canonicalLevel, chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, placementPrompt, storyPrompt } from "./prompts"
 
 const MAX_BODY = 100_000
 const BANNED = ["vosotros", "vosotras", " vale ", " guay ", " ordenador ", " coger "]
@@ -34,6 +34,7 @@ export default {
       if (url.pathname === "/v1/lesson/plan") return await lessonPlan(payload, env)
       if (url.pathname === "/v1/lesson/feedback") return await lessonFeedback(payload, env)
       if (url.pathname === "/v1/lesson/aside") return await lessonAside(payload, env)
+      if (url.pathname === "/v1/placement") return await placement(payload, env)
       return json({ error: "not_found" }, 404)
     } catch (error) {
       console.log(JSON.stringify({
@@ -77,6 +78,15 @@ async function chat(payload: Record<string, unknown>, env: Env): Promise<Respons
   })
 }
 
+async function placement(payload: Record<string, unknown>, env: Env): Promise<Response> {
+  const content = await complete(env, placementPrompt(), JSON.stringify({ context: payload.context ?? {} }), 0.4, 2200)
+  const parsed = parseJson(content)
+  if (!parsed) return json({ error: "placement_rejected" }, 502)
+  const body = normalizePlacement(parsed)
+  if (!validPlacement(body)) return json({ error: "placement_rejected" }, 502)
+  return json(body)
+}
+
 async function lessonPlan(payload: Record<string, unknown>, env: Env): Promise<Response> {
   const content = await complete(env, lessonPlanPrompt(levelOf(payload)), JSON.stringify({ context: payload.context ?? {} }), 0.55, 3200)
   const parsed = parseJson(content)
@@ -115,6 +125,56 @@ async function lessonAside(payload: Record<string, unknown>, env: Env): Promise<
   turn.advance = false
   turn.quality = 0
   return json(turn)
+}
+
+function normalizePlacement(value: Record<string, unknown>): Record<string, unknown> {
+  const rawItems = Array.isArray(value.items) ? value.items : []
+  const items = rawItems.map((item, index) => {
+    const row = item && typeof item === "object" && !Array.isArray(item) ? item as Record<string, unknown> : {}
+    return {
+      id: typeof row.id === "string" && row.id.trim() ? row.id.trim() : String(index + 1),
+      level: canonicalLevel(row.level),
+      kind: typeof row.kind === "string" ? row.kind.trim() : "",
+      prompt: typeof row.prompt === "string" ? row.prompt.trim() : "",
+      stimulus: typeof row.stimulus === "string" ? row.stimulus.trim() : "",
+      choices: Array.isArray(row.choices) ? row.choices.filter((choice): choice is string => typeof choice === "string").map((choice) => choice.trim()) : [],
+      answerIndex: typeof row.answerIndex === "number" ? row.answerIndex : -1,
+      known: Array.isArray(row.known)
+        ? row.known.filter((word): word is string => typeof word === "string" && word.trim().length > 0).map((word) => word.trim())
+        : [],
+    }
+  })
+  return { items }
+}
+
+function validPlacement(value: Record<string, unknown>): boolean {
+  const items = Array.isArray(value.items) ? value.items as Array<Record<string, unknown>> : []
+  if (items.length < 10 || items.length > 15) return false
+  let last = -1
+  const ranks = new Set<number>()
+  for (const item of items) {
+    const level = typeof item.level === "string" ? item.level : ""
+    const rank = LEVEL_ORDER.indexOf(level as typeof LEVEL_ORDER[number])
+    if (rank < 0 || rank < last) return false
+    last = rank
+    ranks.add(rank)
+    const kind = item.kind
+    if (kind !== "comprehension" && kind !== "translate" && kind !== "fill" && kind !== "listen") return false
+    if (typeof item.prompt !== "string" || !item.prompt.trim()) return false
+    if (typeof item.stimulus !== "string" || !item.stimulus.trim()) return false
+    if (!Array.isArray(item.choices) || item.choices.length !== 3) return false
+    const choiceKeys = new Set<string>()
+    for (const choice of item.choices) {
+      if (typeof choice !== "string" || !choice.trim()) return false
+      const key = fold(choice)
+      if (!key || choiceKeys.has(key)) return false
+      choiceKeys.add(key)
+    }
+    if (typeof item.answerIndex !== "number" || item.answerIndex < 0 || item.answerIndex > 2) return false
+  }
+  if (items[0]?.level !== "absolute-beginner") return false
+  if (ranks.size < 4) return false
+  return !banned(JSON.stringify(value))
 }
 
 function normalizePlan(value: Record<string, unknown>): Record<string, unknown> {
@@ -336,7 +396,9 @@ function storyFitsLevel(value: Record<string, unknown>, level: string): boolean 
     return !texts.some((text) => sentenceTooLong(text, 14))
   }
   if (band === "upper-beginner") return words <= 210
-  return words <= 260
+  if (band === "intermediate") return words <= 240
+  if (band === "upper-intermediate") return words <= 280
+  return words <= 320
 }
 
 function validStory(value: Record<string, unknown>): boolean {

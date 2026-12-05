@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ProgressScreen: View {
     @Environment(\.hablo) private var palette
+    @Query private var profiles: [LearnerProfile]
     @Query private var patterns: [PatternProgress]
     @Query private var vocab: [VocabProgress]
     @Query private var stories: [StoryRecord]
@@ -10,6 +11,14 @@ struct ProgressScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(profiles.first?.level.title ?? LearnerLevel.absoluteBeginner.title)
+                        .font(.title2)
+                        .foregroundStyle(palette.ink)
+                    NavigationLink("Placement") { PlacementView() }
+                        .foregroundStyle(palette.accent)
+                }
+
                 ForEach(families, id: \.self) { family in
                     VStack(alignment: .leading, spacing: 10) {
                         Text(family)

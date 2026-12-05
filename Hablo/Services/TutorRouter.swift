@@ -43,6 +43,20 @@ enum TutorRouter {
         return try? await ProxyTutor.speech(text: text, speed: SpeechPace.elevenSpeed(speed))
     }
 
+    static func placement(context: LearnerContext) async -> (items: [PlacementItem], usedOffline: Bool) {
+        let fallback = PlacementBank.items
+        guard AppSettings.hasWorker else { return (fallback, false) }
+        do {
+            let items = try await ProxyTutor.placement(context: context)
+            if PlacementValidator.isValid(items) {
+                return (items, false)
+            }
+        } catch {
+            // On-device bank below.
+        }
+        return (fallback, true)
+    }
+
     static func lessonPlan(states: [ReviewState], context: LearnerContext) async -> (plan: LessonPlan, usedOffline: Bool) {
         let fallback = OfflineLesson.plan(states: states, context: context)
         guard AppSettings.hasWorker else { return (fallback, false) }
@@ -110,6 +124,13 @@ enum ProxyTutor {
             var speed: Double
         }
         return try await postData(path: "v1/tts", body: Body(text: text, speed: Double(speed)))
+    }
+
+    static func placement(context: LearnerContext) async throws -> [PlacementItem] {
+        struct Body: Encodable { var context: LearnerContext }
+        struct Response: Decodable { var items: [PlacementItem] }
+        let response: Response = try await post(path: "v1/placement", body: Body(context: context))
+        return response.items
     }
 
     static func lessonPlan(context: LearnerContext) async throws -> LessonPlan {

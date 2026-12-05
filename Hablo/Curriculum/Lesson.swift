@@ -273,7 +273,7 @@ enum OfflineLesson {
         let patterns = lessonPatterns(states: states, level: level, now: now)
         let primary = patterns[0]
         let secondary = patterns.count > 1 ? patterns[1] : patterns[0]
-        let phrases = collect(from: patterns, limit: 4)
+        let phrases = collect(from: patterns, limit: 4, level: level, known: context.knownPhrases)
         let a = phrases[0]
         let b = phrases.count > 1 ? phrases[1] : a
         let c = phrases.count > 2 ? phrases[2] : b
@@ -427,24 +427,31 @@ enum OfflineLesson {
         )
     }
 
-    static func lessonPatterns(states: [ReviewState], level: LearnerLevel, now: Date) -> [LearningPattern] {
-        if level == .absoluteBeginner || level == .beginner {
-            let ids = level == .absoluteBeginner ? ["present", "ser-estar"] : ["present", "near-future"]
-            let picked = ids.compactMap { Curriculum.pattern(id: $0) }
-            if picked.count == 2 { return picked }
+    static func lessonPatterns(states: [ReviewState], level: LearnerLevel, now: Date = Date()) -> [LearningPattern] {
+        let allowed = level.teachingPatternIDs.filter { level.allows(patternID: $0) }
+        let shaky = states
+            .filter { state in
+                allowed.contains(state.patternID)
+                    && ProgressEngine.band(for: state) == .shaky
+                    && state.isDue(now)
+            }
+            .sorted { lhs, rhs in
+                if lhs.strength != rhs.strength { return lhs.strength < rhs.strength }
+                return lhs.nextReview < rhs.nextReview
+            }
+            .map(\.patternID)
+        var ids: [String] = []
+        for id in shaky + allowed where !ids.contains(id) {
+            ids.append(id)
         }
-        let allowed = states.filter { level.allows(patternID: $0.patternID) }
-        var result = SessionPlanner.nextStates(allowed, now: now, limit: 2).compactMap { Curriculum.pattern(id: $0.patternID) }
+        var result = ids.compactMap { Curriculum.pattern(id: $0) }
         if result.isEmpty {
-            result = Array(Curriculum.patterns.filter { level.allows(patternID: $0.id) }.prefix(2))
-        }
-        if result.count == 1, let extra = Curriculum.patterns.first(where: { level.allows(patternID: $0.id) && $0.id != result[0].id }) {
-            result.append(extra)
+            result = Curriculum.patterns.filter { level.allows(patternID: $0.id) }
         }
         if result.isEmpty, let first = Curriculum.patterns.first {
             result = [first]
         }
-        return result
+        return Array(result.prefix(2))
     }
 
     static func feedback(step: LessonStep, transcript: String, attempt: Int) -> LessonTurn {
@@ -551,7 +558,72 @@ enum OfflineLesson {
         var pattern: LearningPattern
     }
 
-    private static func collect(from patterns: [LearningPattern], limit: Int) -> [Phrase] {
+    /// Words a returning learner already has. Lessons above absolute beginner leave these out.
+    static let starterWords: Set<String> = ["hablo", "soy", "estoy", "hola"]
+    static let elementaryWords: Set<String> = [
+        "hablo", "hablas", "habla", "hablamos", "hablan",
+        "soy", "eres", "es", "somos", "son",
+        "estoy", "estas", "esta", "estamos", "estan",
+        "como", "comes", "come", "hola"
+    ]
+
+    static func skipsPhrase(
+        _ spanish: String,
+        level: LearnerLevel,
+        known: [String],
+        honorKnown: Bool = true,
+        honorElementary: Bool = true
+    ) -> Bool {
+        let key = AnswerCheck.normalize(spanish)
+        guard !key.isEmpty else { return true }
+        if honorKnown {
+            let knownKeys = Set(known.map { AnswerCheck.normalize($0) }.filter { !$0.isEmpty })
+            if knownKeys.contains(key) { return true }
+            let tokens = key.split(separator: " ").map(String.init)
+            if (1...4).contains(tokens.count), tokens.allSatisfy({ knownKeys.contains($0) }) { return true }
+        }
+        if honorElementary {
+            if level.rank >= LearnerLevel.beginner.rank && starterWords.contains(key) { return true }
+            if level.rank >= LearnerLevel.upperBeginner.rank && elementaryWords.contains(key) { return true }
+        }
+        return false
+    }
+
+    private static func collect(from patterns: [LearningPattern], limit: Int, level: LearnerLevel, known: [String]) -> [Phrase] {
+        var result = gather(from: patterns, limit: limit, level: level, known: known, honorKnown: true, honorElementary: true)
+        if result.count < limit {
+            let more = gather(from: patterns, limit: limit, level: level, known: known, honorKnown: false, honorElementary: true)
+            result = merge(result, more, limit: limit)
+        }
+        if result.isEmpty {
+            result = gather(from: patterns, limit: limit, level: level, known: [], honorKnown: false, honorElementary: false)
+        }
+        if result.isEmpty, let pattern = patterns.first {
+            result.append(Phrase(spanish: pattern.title, english: pattern.title, pattern: pattern))
+        }
+        return result
+    }
+
+    private static func merge(_ current: [Phrase], _ more: [Phrase], limit: Int) -> [Phrase] {
+        var result = current
+        var used = Set(current.map { AnswerCheck.normalize($0.spanish) })
+        for phrase in more where result.count < limit {
+            let key = AnswerCheck.normalize(phrase.spanish)
+            if key.isEmpty || used.contains(key) { continue }
+            used.insert(key)
+            result.append(phrase)
+        }
+        return result
+    }
+
+    private static func gather(
+        from patterns: [LearningPattern],
+        limit: Int,
+        level: LearnerLevel,
+        known: [String],
+        honorKnown: Bool,
+        honorElementary: Bool
+    ) -> [Phrase] {
         var used = Set<String>()
         var result: [Phrase] = []
         var index = 0
@@ -561,8 +633,11 @@ enum OfflineLesson {
             for pattern in patterns where pattern.exercises.indices.contains(index) {
                 let exercise = pattern.exercises[index]
                 guard let spanish = exercise.answers.first else { continue }
+                if skipsPhrase(spanish, level: level, known: known, honorKnown: honorKnown, honorElementary: honorElementary) {
+                    continue
+                }
                 let key = AnswerCheck.normalize(spanish)
-                if key.isEmpty || used.contains(key) { continue }
+                if used.contains(key) { continue }
                 used.insert(key)
                 result.append(Phrase(spanish: spanish, english: cue(from: exercise), pattern: pattern))
                 added = true
@@ -570,9 +645,6 @@ enum OfflineLesson {
             }
             if !added && index >= longest { break }
             index += 1
-        }
-        if result.isEmpty, let pattern = patterns.first {
-            result.append(Phrase(spanish: pattern.title, english: pattern.title, pattern: pattern))
         }
         return result
     }

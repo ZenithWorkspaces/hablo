@@ -26,10 +26,25 @@ export function canonicalLevel(raw: unknown): string {
     case "intermediate":
     case "stretching":
       return "intermediate"
+    case "upper-intermediate":
+    case "upperintermediate":
+    case "upper intermediate":
+      return "upper-intermediate"
+    case "advanced":
+      return "advanced"
     default:
       return "absolute-beginner"
   }
 }
+
+export const LEVEL_ORDER = [
+  "absolute-beginner",
+  "beginner",
+  "upper-beginner",
+  "intermediate",
+  "upper-intermediate",
+  "advanced",
+] as const
 
 export function levelBlock(raw: unknown): string {
   switch (canonicalLevel(raw)) {
@@ -46,11 +61,23 @@ High-frequency words. No subjunctive, no imperfect, no rare vocabulary.`
     case "upper-beginner":
       return `Level: upper beginner.
 Clear sentences. Present, ir a + infinitive, and simple preterite of common verbs.
-Concrete and everyday. No subjunctive and no literary words.`
-    default:
+Concrete and everyday. No subjunctive and no literary words.
+Do not drill first-week lines such as soy, hablo, or estoy.`
+    case "intermediate":
       return `Level: intermediate.
 Natural but clear Latin American Spanish.
-Present, past, and near future. Avoid rare or literary words.`
+Present, past, and near future. Avoid rare or literary words.
+Do not teach absolute-beginner lines such as soy or hablo.`
+    case "upper-intermediate":
+      return `Level: upper intermediate.
+Natural Latin American Spanish.
+Preterite, imperfect, present perfect, and an occasional conditional are fine.
+A little por and para, in real sentences. No stacked literary subjunctive.`
+    default:
+      return `Level: advanced.
+Natural, clear Latin American Spanish a fluent adult would use.
+Past, perfect, conditional, and the subjunctive where a person would actually use it.
+Still concrete. No literary prose and no Spain-only forms.`
   }
 }
 
@@ -67,9 +94,15 @@ Questions are concrete.`
     case "upper-beginner":
       return `Length: about 110 to 160 Spanish words, in 4 segments.
 Present, ir a, and a little simple preterite are enough.`
-    default:
+    case "intermediate":
       return `Length: about 140 to 180 Spanish words, in 4 segments.
 Keep it clear. Present, past, and near future are all fine.`
+    case "upper-intermediate":
+      return `Length: about 160 to 210 Spanish words, in 4 segments.
+Past, near future, and a little present perfect or conditional are fine.`
+    default:
+      return `Length: about 180 to 230 Spanish words, in 4 segments.
+Natural speech, including a little subjunctive where it belongs. Still clear.`
   }
 }
 
@@ -107,6 +140,9 @@ export function lessonPlanPrompt(level: unknown): string {
 ${levelBlock(level)}
 
 You are a Spanish tutor on a phone call with Alex. Plan one real lesson, about 10 minutes, not a single-word drill.
+His level is a floor. Do not teach or drill patterns below it.
+The context field knownPhrases lists Spanish he already showed he knows. Do not teach those words, and do not build a step around them.
+Above absolute beginner, do not use soy, hablo, estoy, or other first-week lines as the thing he practices.
 Cover two patterns when the level allows more than the present tense. At absolute beginner, stay in the present and teach several different phrases.
 Build it the way a tutor would: explain in English, give an example, ask him to repeat, change one piece (a new subject or a new verb), ask a short comprehension check, then move to a new phrase. End with one intentional review of an earlier phrase, then a short role-play that uses his focus topic.
 
@@ -178,6 +214,38 @@ Keep the Spanish at his level.
 
 Return JSON only:
 {"say": "It means the gloss.", "advance": false, "quality": 0, "note": "English gloss", "meaning": "English gloss", "speech": [{"text": "It means the gloss.", "language": "en"}]}`
+}
+
+export function placementPrompt(): string {
+  return `${LANGUAGE_RULES}
+
+Write a placement check of 12 items, ordered from easiest to hardest.
+Two items at each level, in this order:
+absolute-beginner, beginner, upper-beginner, intermediate, upper-intermediate, advanced.
+
+Mix these kinds: comprehension, translate, fill, listen.
+- comprehension: stimulus is Spanish. choices are three English meanings.
+- translate: stimulus is English. choices are three Spanish answers.
+- fill: stimulus is a Spanish sentence with ____ for one missing word. choices are three Spanish words.
+- listen: stimulus is the Spanish he will hear. choices are three English meanings.
+
+Three choices each, all different. answerIndex is 0, 1, or 2, and that choice is the only right one.
+known is a short list of the Spanish words this item proves if he gets it right.
+Start with lines like hablo and estoy. End with a real subjunctive or conditional.
+Neutral Latin American Spanish. Ustedes, never vosotros.
+Ordinary life. Do not make every item about his focus topic.
+
+Return JSON only:
+{"items":[{
+  "id":"1",
+  "level":"absolute-beginner",
+  "kind":"comprehension",
+  "prompt":"What does this mean?",
+  "stimulus":"Hablo con Ana.",
+  "choices":["I speak with Ana.","I eat with Ana.","I live with Ana."],
+  "answerIndex":0,
+  "known":["hablo"]
+}]}`
 }
 
 export function chatPrompt(level: unknown): string {

@@ -12,13 +12,14 @@ Offline mode in the app does not need this worker. Deploy it when you want gener
 | `POST /v1/lesson/plan` | A spoken lesson of about 10 to 12 turns. Each turn has `say`, `expect`, `phrase`, `meaning`, and `speech`. Repeated phrases are dropped unless the turn is a review. |
 | `POST /v1/lesson/feedback` | Tutor reply after one spoken try. Same turn shape as before, plus `meaning` and `speech`. |
 | `POST /v1/lesson/aside` | Answer an interruption, then the app resumes the current step. |
+| `POST /v1/placement` | A 12-item check, easy to hard. The app grades it and keeps an on-device set if this is rejected. |
 | `POST /v1/story` | Asks the model for a short story with tap questions. |
 | `POST /v1/chat` | One tutor reply, with an optional gentle correction. |
 | `POST /v1/tts` | ElevenLabs speech for a tutor line. Optional `speed` (0.7 to 1.2) goes in `voice_settings`. Returns `audio/mpeg`. |
 
 Every route requires `Authorization: Bearer <HABLO_ACCESS_TOKEN>`.
 
-The tutor is instructed to use neutral Latin American Spanish, ustedes, and no regional slang. The app sends `context.level`: `absolute-beginner`, `beginner`, `upper-beginner`, or `intermediate`. Stories, lessons, and chat follow that level. Older values `returning`, `comfortable`, and `stretching` still map onto it.
+The tutor is instructed to use neutral Latin American Spanish, ustedes, and no regional slang. The app sends `context.level`: `absolute-beginner`, `beginner`, `upper-beginner`, `intermediate`, `upper-intermediate`, or `advanced`. It also sends `context.knownPhrases` when a placement check has recorded words to skip. Stories, lessons, and chat follow that level. Older values `returning`, `comfortable`, and `stretching` still map onto the first four.
 
 Drive mode on the phone is a turn loop: on-device recognition, this chat route, then this speech route. That works over car Bluetooth. A full-duplex ElevenLabs agent socket is not part of this pilot.
 
