@@ -74,6 +74,31 @@ struct FlowLayout: Layout {
     }
 }
 
+struct PaceControl: View {
+    @Environment(\.hablo) private var palette
+    @Binding var pace: PlaybackSpeed
+    var replaySlow: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(PlaybackSpeed.allCases) { speed in
+                Button(speed.title) { pace = speed }
+                    .font(.system(.subheadline, design: .rounded).weight(pace == speed ? .semibold : .regular))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(pace == speed ? palette.accent : palette.card, in: Capsule())
+                    .foregroundStyle(pace == speed ? palette.accentInk : palette.ink)
+            }
+            if let replaySlow {
+                Button("Slow") { replaySlow() }
+                    .font(.system(.subheadline, design: .rounded))
+                    .foregroundStyle(palette.ink)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct AccentKeys: View {
     @Environment(\.hablo) private var palette
     var insert: (String) -> Void

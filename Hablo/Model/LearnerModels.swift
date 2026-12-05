@@ -2,25 +2,75 @@ import Foundation
 import SwiftData
 
 enum LearnerLevel: String, CaseIterable, Identifiable, Codable {
-    case returning
-    case comfortable
-    case stretching
+    case absoluteBeginner = "absolute-beginner"
+    case beginner
+    case upperBeginner = "upper-beginner"
+    case intermediate
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .returning: return "Returning"
-        case .comfortable: return "Comfortable"
-        case .stretching: return "Stretching"
+        case .absoluteBeginner: return "Absolute beginner"
+        case .beginner: return "Beginner"
+        case .upperBeginner: return "Upper beginner"
+        case .intermediate: return "Intermediate"
         }
     }
 
-    var detail: String {
+    var rank: Int {
+        Self.allCases.firstIndex(of: self) ?? 0
+    }
+
+    var harder: LearnerLevel {
+        let cases = Self.allCases
+        guard let index = cases.firstIndex(of: self), index + 1 < cases.count else { return self }
+        return cases[index + 1]
+    }
+
+    var easier: LearnerLevel {
+        let cases = Self.allCases
+        guard let index = cases.firstIndex(of: self), index > 0 else { return self }
+        return cases[index - 1]
+    }
+
+    /// Stored values from the earlier comfort picker still resolve.
+    static func resolve(_ raw: String) -> LearnerLevel {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "absolute-beginner", "absolutebeginner":
+            return .absoluteBeginner
+        case "beginner":
+            return .beginner
+        case "upper-beginner", "upperbeginner", "comfortable":
+            return .upperBeginner
+        case "intermediate", "stretching":
+            return .intermediate
+        case "returning", "":
+            return .absoluteBeginner
+        default:
+            return .absoluteBeginner
+        }
+    }
+
+    /// One step at a time. A high comprehension score moves up; a low one moves down.
+    static func adjusted(_ level: LearnerLevel, correct: Int, total: Int) -> LearnerLevel {
+        guard total >= 2 else { return level }
+        let ratio = Double(correct) / Double(total)
+        if ratio >= 0.8 { return level.harder }
+        if ratio <= 0.5 { return level.easier }
+        return level
+    }
+
+    func allows(patternID: String) -> Bool {
         switch self {
-        case .returning: return "You used to speak. The app starts by putting the systems back in reach."
-        case .comfortable: return "Everyday talk is mostly there. Stories and conversation can run a little longer."
-        case .stretching: return "You want fewer hints and more of the language at once."
+        case .absoluteBeginner:
+            return ["present", "ser-estar", "gustar"].contains(patternID)
+        case .beginner:
+            return ["present", "ser-estar", "gustar", "near-future", "cognate-tion", "cognate-ty", "stem-changes", "g-group"].contains(patternID)
+        case .upperBeginner:
+            return patternID != "imperfect" && patternID != "irregular-preterite"
+        case .intermediate:
+            return true
         }
     }
 }
@@ -36,7 +86,7 @@ struct LearnerContext: Codable, Equatable {
     static let preview = LearnerContext(
         name: "Alex",
         focusTopic: "Everyday life",
-        level: LearnerLevel.returning.rawValue,
+        level: LearnerLevel.absoluteBeginner.rawValue,
         shakyPatterns: [],
         solidPatterns: [],
         shakyPatternIDs: []
@@ -71,7 +121,7 @@ class LearnerProfile {
     var enabledPacksRaw: String
     var createdAt: Date
 
-    init(name: String = "Alex", focusTopic: String = "Everyday life", levelRaw: String = LearnerLevel.returning.rawValue) {
+    init(name: String = "Alex", focusTopic: String = "Everyday life", levelRaw: String = LearnerLevel.absoluteBeginner.rawValue) {
         self.name = name
         self.focusTopic = focusTopic
         self.levelRaw = levelRaw
@@ -80,7 +130,7 @@ class LearnerProfile {
     }
 
     var level: LearnerLevel {
-        get { LearnerLevel(rawValue: levelRaw) ?? .returning }
+        get { LearnerLevel.resolve(levelRaw) }
         set { levelRaw = newValue.rawValue }
     }
 

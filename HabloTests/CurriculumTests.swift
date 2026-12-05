@@ -58,7 +58,7 @@ final class CurriculumTests: XCTestCase {
     }
 
     func testStoriesPauseMidwayAndAtTheEnd() {
-        XCTAssertEqual(SampleStories.all.count, 4)
+        XCTAssertEqual(SampleStories.all.count, 5)
         for story in SampleStories.all {
             XCTAssertTrue(StoryValidator.isValid(story), story.id)
         }
@@ -80,6 +80,14 @@ final class CurriculumTests: XCTestCase {
         XCTAssertEqual(session.count, 8)
         XCTAssertTrue(session.contains { $0.patternID == "cognate-tion" })
         XCTAssertTrue(session.contains { $0.id == "cognate-tion-construction" })
+    }
+
+    func testStoryLevelFiltersOutHarderStories() {
+        XCTAssertEqual(SampleStories.fitting(.absoluteBeginner).map(\.id), ["casa-simple"])
+        XCTAssertFalse(SampleStories.fitting(.beginner).contains { $0.id == "clima-domingo" })
+        XCTAssertTrue(SampleStories.fitting(.intermediate).contains { $0.id == "clima-domingo" })
+        let easy = SampleStories.matching(focus: "Construction and repairs", level: .absoluteBeginner)
+        XCTAssertEqual(easy.map(\.id), ["casa-simple"])
     }
 
     func testSpokenAnswerMatch() {

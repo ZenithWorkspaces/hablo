@@ -11,6 +11,7 @@ struct ListenLibraryView: View {
     @State private var featured: Story?
 
     private var focus: String { profiles.first?.focusTopic ?? "Everyday life" }
+    private var level: LearnerLevel { profiles.first?.level ?? .absoluteBeginner }
 
     var body: some View {
         ScrollView {
@@ -42,7 +43,7 @@ struct ListenLibraryView: View {
                 if let fresh {
                     storyLink(fresh, fits: true)
                 }
-                ForEach(SampleStories.all) { story in
+                ForEach(SampleStories.fitting(level)) { story in
                     storyLink(story, fits: fits(story))
                 }
             }
@@ -55,11 +56,12 @@ struct ListenLibraryView: View {
     }
 
     private func prepareFeatured() async {
-        let story = SampleStories.matching(focus: focus).first ?? SampleStories.cafe
+        let story = SampleStories.matching(focus: focus, level: level).first ?? SampleStories.casa
         featured = story
         guard let line = story.segments.first?.text else { return }
-        if let audio = await TutorRouter.audio(for: line) {
-            PreparedSpeech.store(text: line, data: audio)
+        let speed = SpeechPace.elevenSpeed(AppSettings.playbackSpeed(for: level).multiplier)
+        if let audio = await TutorRouter.audio(for: line, speed: speed) {
+            PreparedSpeech.store(text: line, speed: speed, data: audio)
         }
     }
 
@@ -152,6 +154,8 @@ struct ListenPlayerView: View {
                     .buttonStyle(.bordered)
                 }
 
+                PaceControl(pace: paceBinding) { model.replaySlow() }
+
                 Toggle("Transcript", isOn: $model.showTranscript)
                     .foregroundStyle(palette.ink)
                 if model.showTranscript {
@@ -164,11 +168,21 @@ struct ListenPlayerView: View {
         }
         .background(palette.paper.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            model.applyLevel(ProgressStore(context: context).profile().level)
+        }
         .task { await model.play(store: ProgressStore(context: context)) }
         .onDisappear { model.stop() }
         .sheet(item: $selectedWord) { lookup in
             MeaningSheet(word: lookup.word, glossary: model.story.glossary)
         }
+    }
+
+    private var paceBinding: Binding<PlaybackSpeed> {
+        Binding(
+            get: { model.pace },
+            set: { model.setPace($0) }
+        )
     }
 
     private func background(for index: Int) -> Color {
@@ -222,15 +236,46 @@ final class ListenPlayerModel: ObservableObject {
     @Published var pickedIndex: Int?
     @Published var correct = 0
     @Published var asked = 0
+    @Published var pace: PlaybackSpeed = .slow
 
     private let speech = SpeechPlayback()
     private var startedPlay = false
     private var saved = false
+    private var paceTouched = false
+    private var repeatSegment = false
     private var advanceWait: CheckedContinuation<Void, Never>?
 
     init(story: Story) {
         self.story = story
-        speech.rate = AppSettings.speechRate
+    }
+
+    func applyLevel(_ level: LearnerLevel) {
+        guard !paceTouched else { return }
+        pace = AppSettings.playbackSpeed(for: level)
+        speech.pace = pace.multiplier
+    }
+
+    func setPace(_ pace: PlaybackSpeed) {
+        paceTouched = true
+        self.pace = pace
+        speech.pace = pace.multiplier
+        AppSettings.setPlaybackSpeed(pace)
+    }
+
+    func replaySlow() {
+        if speech.replayInPlace(desired: 0.6) { return }
+        if phase == .question, let prompt = question?.prompt {
+            Task {
+                let savedPace = speech.pace
+                speech.pace = 0.6
+                await speech.speak(prompt, language: "es")
+                speech.pace = savedPace
+            }
+            return
+        }
+        repeatSegment = true
+        speech.stop()
+        if phase == .paused { resumeAdvance() }
     }
 
     var question: ComprehensionQuestion? {
@@ -250,23 +295,43 @@ final class ListenPlayerModel: ObservableObject {
     func play(store: ProgressStore) async {
         guard !startedPlay else { return }
         startedPlay = true
+        applyLevel(store.profile().level)
         HabloAudioSession.playback()
         let brief = SessionOpener.listen(story)
         await speech.speak(pieces: brief.speech)
         while segmentIndex < story.segments.count {
             if Task.isCancelled { return }
             let segment = story.segments[segmentIndex]
-            phase = .playing
-            let audio: Data?
-            if let cached = PreparedSpeech.clip(for: segment.text) {
-                audio = cached
-            } else {
-                audio = await TutorRouter.audio(for: segment.text)
-            }
-            if Task.isCancelled { return }
-            await speech.speak(segment.text, audio: audio)
-            if phase == .paused {
-                await waitForAdvance()
+            var again = true
+            while again && !Task.isCancelled {
+                again = false
+                let slow = repeatSegment
+                repeatSegment = false
+                let desired: Float = slow ? 0.6 : pace.multiplier
+                let rendered = SpeechPace.elevenSpeed(desired)
+                speech.pace = desired
+                speech.renderedPace = rendered
+                phase = .playing
+                let audio: Data?
+                if let cached = PreparedSpeech.clip(for: segment.text, speed: rendered) {
+                    audio = cached
+                } else {
+                    audio = await TutorRouter.audio(for: segment.text, speed: desired)
+                    if let audio {
+                        PreparedSpeech.store(text: segment.text, speed: rendered, data: audio)
+                    }
+                }
+                if Task.isCancelled { return }
+                await speech.speak(segment.text, audio: audio, renderedPace: rendered)
+                speech.pace = pace.multiplier
+                if repeatSegment {
+                    again = true
+                    continue
+                }
+                if phase == .paused {
+                    await waitForAdvance()
+                    if repeatSegment { again = true }
+                }
             }
             if Task.isCancelled { return }
             if let question = segment.question {

@@ -30,15 +30,24 @@ struct LessonStep: Codable, Equatable, Identifiable {
     var kind: String
     var say: String
     var expect: String
+    /// Spanish target of this step. Empty when the step only explains.
+    var phrase: String
     var patternID: String
     var meaning: String
     var speech: [SpeechBit]
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, say, expect, patternID, meaning, speech
+        case id, kind, say, expect, phrase, patternID, meaning, speech
     }
 
     var listens: Bool { !expect.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var isCheck: Bool { kind == "check" || kind == "question" }
+
+    /// A step that asks him to produce a phrase. Teach and example introduce it first.
+    var isDrill: Bool {
+        ["repeat", "drill", "translate", "check", "question"].contains(kind)
+    }
 
     init(
         id: String,
@@ -47,12 +56,14 @@ struct LessonStep: Codable, Equatable, Identifiable {
         expect: String,
         patternID: String,
         meaning: String = "",
-        speech: [SpeechBit] = []
+        speech: [SpeechBit] = [],
+        phrase: String = ""
     ) {
         self.id = id
         self.kind = kind
         self.say = say
         self.expect = expect
+        self.phrase = phrase
         self.patternID = patternID
         self.meaning = meaning
         self.speech = speech
@@ -64,6 +75,7 @@ struct LessonStep: Codable, Equatable, Identifiable {
         kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "say"
         say = try container.decodeIfPresent(String.self, forKey: .say) ?? ""
         expect = try container.decodeIfPresent(String.self, forKey: .expect) ?? ""
+        phrase = try container.decodeIfPresent(String.self, forKey: .phrase) ?? ""
         patternID = try container.decodeIfPresent(String.self, forKey: .patternID) ?? ""
         meaning = try container.decodeIfPresent(String.self, forKey: .meaning) ?? ""
         speech = try container.decodeIfPresent([SpeechBit].self, forKey: .speech) ?? []
@@ -75,6 +87,7 @@ struct LessonStep: Codable, Equatable, Identifiable {
         try container.encode(kind, forKey: .kind)
         try container.encode(say, forKey: .say)
         try container.encode(expect, forKey: .expect)
+        try container.encode(phrase, forKey: .phrase)
         try container.encode(patternID, forKey: .patternID)
         try container.encode(meaning, forKey: .meaning)
         try container.encode(speech, forKey: .speech)
@@ -176,74 +189,262 @@ enum LessonAside: String, Equatable {
 
 enum LessonValidator {
     static func isValid(_ plan: LessonPlan) -> Bool {
-        guard plan.steps.count >= 3 else { return false }
-        guard plan.steps.contains(where: { $0.kind == "roleplay" && $0.listens }) else { return false }
-        guard plan.steps.contains(where: { $0.kind == "teach" }) else { return false }
-        guard plan.steps.allSatisfy({ !$0.say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return false }
-        let lines = plan.steps.flatMap { [$0.say, $0.expect, $0.meaning] + $0.speech.map(\.text) } + [plan.title]
+        let steps = plan.steps
+        guard steps.count >= 8 else { return false }
+        guard steps.first?.kind == "teach" else { return false }
+        guard steps.contains(where: { $0.kind == "roleplay" && $0.listens }) else { return false }
+        guard steps.contains(where: \.isCheck) else { return false }
+        guard steps.contains(where: { $0.kind == "repeat" || $0.kind == "drill" }) else { return false }
+        guard steps.allSatisfy({ !$0.say.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return false }
+        let drilled = steps.filter(\.isDrill)
+        let keys = Set(drilled.map { LessonDedup.drillKey($0) }.filter { !$0.isEmpty })
+        guard keys.count >= 4 else { return false }
+        var seen = Set<String>()
+        for step in drilled {
+            let key = LessonDedup.drillKey(step)
+            if key.isEmpty { continue }
+            if seen.contains(key) { return false }
+            seen.insert(key)
+        }
+        let lines = steps.flatMap { [$0.say, $0.expect, $0.meaning, $0.phrase] + $0.speech.map(\.text) } + [plan.title]
         return LanguageRules.violations(in: lines).isEmpty
+    }
+}
+
+enum LessonDedup {
+    /// Small words and grammar glue. A content word like a drilled adverb is not in here.
+    static let functionWords: Set<String> = [
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "y", "o", "u", "que",
+        "en", "con", "por", "para", "es", "son", "esta", "estan", "estoy", "estas", "estamos",
+        "yo", "tu", "ella", "usted", "nosotros", "nosotras", "ustedes", "me", "te", "se", "lo", "le",
+        "les", "nos", "mi", "mis", "su", "sus", "no", "si", "muy", "mas", "pero", "como", "cuando",
+        "donde", "hay", "hoy", "bien", "aqui", "tambien", "porque", "este", "eso", "esa", "ese"
+    ]
+
+    static func apply(_ plan: LessonPlan) -> LessonPlan {
+        var seen = Set<String>()
+        var reviewed = Set<String>()
+        var wordCounts: [String: Int] = [:]
+        var steps: [LessonStep] = []
+        for step in plan.steps {
+            let key = drillKey(step)
+            if step.kind == "review" {
+                if !key.isEmpty {
+                    if reviewed.contains(key) { continue }
+                    reviewed.insert(key)
+                }
+                steps.append(step)
+                continue
+            }
+            if step.kind == "roleplay" || !step.isDrill {
+                steps.append(step)
+                continue
+            }
+            if !key.isEmpty && seen.contains(key) { continue }
+            let words = contentWords(in: key)
+            if words.contains(where: { (wordCounts[$0] ?? 0) >= 1 }) { continue }
+            if !key.isEmpty { seen.insert(key) }
+            for word in words {
+                wordCounts[word, default: 0] += 1
+            }
+            steps.append(step)
+        }
+        var cleaned = plan
+        cleaned.steps = steps
+        return cleaned
+    }
+
+    static func drillKey(_ step: LessonStep) -> String {
+        let explicit = step.phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return AnswerCheck.normalize(explicit) }
+        return AnswerCheck.normalize(step.expect)
+    }
+
+    private static func contentWords(in key: String) -> [String] {
+        key.split(separator: " ").map(String.init).filter { word in
+            word.count >= 6 && !functionWords.contains(word)
+        }
     }
 }
 
 enum OfflineLesson {
     static func plan(states: [ReviewState], context: LearnerContext, now: Date = Date()) -> LessonPlan {
-        let pattern = SessionPlanner.nextStates(states, now: now, limit: 1).first
-            .flatMap { Curriculum.pattern(id: $0.patternID) }
-            ?? Curriculum.patterns[0]
-        let answers = pattern.exercises.flatMap(\.answers).filter { !$0.isEmpty }
-        let first = answers.first ?? "nación"
-        let second = answers.dropFirst().first ?? first
-        let firstCue = spokenCue(from: pattern, index: 0)
-        let nextCue = spokenCue(from: pattern, index: 1)
-        let scene = scene(for: context.focusTopic, phrase: second)
+        let level = LearnerLevel.resolve(context.level)
+        let patterns = lessonPatterns(states: states, level: level, now: now)
+        let primary = patterns[0]
+        let secondary = patterns.count > 1 ? patterns[1] : patterns[0]
+        let phrases = collect(from: patterns, limit: 4)
+        let a = phrases[0]
+        let b = phrases.count > 1 ? phrases[1] : a
+        let c = phrases.count > 2 ? phrases[2] : b
+        let d = phrases.count > 3 ? phrases[3] : c
+        let hint = primary.exercises.first?.hint ?? primary.summary
+        let scene = scene(for: context.focusTopic, phrase: b.spanish)
+        let steps = [
+            made(
+                id: "\(primary.id)-teach",
+                kind: "teach",
+                say: "Here's the pattern. \(primary.title). \(hint) \(a.english) is \(a.spanish). Now you say it.",
+                expect: "",
+                phrase: "",
+                pattern: primary,
+                meaning: "\(a.english) — \(a.spanish)",
+                speech: [
+                    SpeechBit(text: "Here's the pattern. \(primary.title). \(hint) \(a.english) is", language: "en"),
+                    SpeechBit(text: a.spanish, language: "es"),
+                    SpeechBit(text: "Now you say it.", language: "en")
+                ]
+            ),
+            made(
+                id: "repeat-\(a.pattern.id)-1",
+                kind: "repeat",
+                say: "Say it with me. \(a.spanish).",
+                expect: a.spanish,
+                phrase: a.spanish,
+                pattern: a.pattern,
+                meaning: a.english,
+                speech: [
+                    SpeechBit(text: "Say it with me.", language: "en"),
+                    SpeechBit(text: a.spanish, language: "es")
+                ]
+            ),
+            made(
+                id: "example-\(b.pattern.id)",
+                kind: "example",
+                say: "Here's another one. \(b.english) is \(b.spanish).",
+                expect: "",
+                phrase: "",
+                pattern: b.pattern,
+                meaning: b.english,
+                speech: [
+                    SpeechBit(text: "Here's another one. \(b.english) is", language: "en"),
+                    SpeechBit(text: b.spanish, language: "es")
+                ]
+            ),
+            made(
+                id: "drill-\(b.pattern.id)",
+                kind: "drill",
+                say: "Your turn. How do you say \(b.english)?",
+                expect: b.spanish,
+                phrase: b.spanish,
+                pattern: b.pattern,
+                meaning: b.english,
+                speech: [SpeechBit(text: "Your turn. How do you say \(b.english)?", language: "en")]
+            ),
+            made(
+                id: "translate-\(c.pattern.id)",
+                kind: "translate",
+                say: "In Spanish: \(c.english).",
+                expect: c.spanish,
+                phrase: c.spanish,
+                pattern: c.pattern,
+                meaning: c.english,
+                speech: [SpeechBit(text: "In Spanish: \(c.english).", language: "en")]
+            ),
+            made(
+                id: "check-\(a.pattern.id)-1",
+                kind: "check",
+                say: "Quick check. What does \(a.spanish) mean?",
+                expect: a.english,
+                phrase: a.english,
+                pattern: a.pattern,
+                meaning: a.english,
+                speech: [
+                    SpeechBit(text: "Quick check. What does", language: "en"),
+                    SpeechBit(text: a.spanish, language: "es"),
+                    SpeechBit(text: "mean?", language: "en")
+                ]
+            ),
+            made(
+                id: "\(secondary.id)-teach",
+                kind: "teach",
+                say: "Next pattern. \(secondary.title). \(d.english) is \(d.spanish).",
+                expect: "",
+                phrase: "",
+                pattern: secondary,
+                meaning: "\(d.english) — \(d.spanish)",
+                speech: [
+                    SpeechBit(text: "Next pattern. \(secondary.title). \(d.english) is", language: "en"),
+                    SpeechBit(text: d.spanish, language: "es")
+                ]
+            ),
+            made(
+                id: "repeat-\(d.pattern.id)-2",
+                kind: "repeat",
+                say: "Say it with me. \(d.spanish).",
+                expect: d.spanish,
+                phrase: d.spanish,
+                pattern: d.pattern,
+                meaning: d.english,
+                speech: [
+                    SpeechBit(text: "Say it with me.", language: "en"),
+                    SpeechBit(text: d.spanish, language: "es")
+                ]
+            ),
+            made(
+                id: "check-\(c.pattern.id)-2",
+                kind: "check",
+                say: "What does \(c.spanish) mean?",
+                expect: c.english,
+                phrase: c.english,
+                pattern: c.pattern,
+                meaning: c.english,
+                speech: [
+                    SpeechBit(text: "What does", language: "en"),
+                    SpeechBit(text: c.spanish, language: "es"),
+                    SpeechBit(text: "mean?", language: "en")
+                ]
+            ),
+            made(
+                id: "review-\(a.pattern.id)",
+                kind: "review",
+                say: "Once more, from earlier. \(a.english).",
+                expect: a.spanish,
+                phrase: a.spanish,
+                pattern: a.pattern,
+                meaning: a.english,
+                speech: [
+                    SpeechBit(text: "Once more, from earlier. \(a.english).", language: "en")
+                ]
+            ),
+            made(
+                id: "\(primary.id)-role",
+                kind: "roleplay",
+                say: scene.say,
+                expect: scene.expect,
+                phrase: scene.expect,
+                pattern: primary,
+                meaning: scene.meaning,
+                speech: scene.speech
+            )
+        ]
         return LessonPlan(
-            id: "offline-\(pattern.id)",
-            title: pattern.title,
-            patternID: pattern.id,
+            id: "offline-\(primary.id)",
+            title: primary.title,
+            patternID: primary.id,
             focusTopic: context.focusTopic,
-            steps: [
-                LessonStep(
-                    id: "\(pattern.id)-teach",
-                    kind: "teach",
-                    say: "Here's the pattern. \(pattern.title). \(firstCue) is \(first). Now you say it.",
-                    expect: "",
-                    patternID: pattern.id,
-                    meaning: "\(firstCue) — \(first)",
-                    speech: [
-                        SpeechBit(text: "Here's the pattern. \(pattern.title). \(firstCue) is", language: "en"),
-                        SpeechBit(text: first, language: "es"),
-                        SpeechBit(text: "Now you say it.", language: "en")
-                    ]
-                ),
-                LessonStep(
-                    id: "\(pattern.id)-say",
-                    kind: "drill",
-                    say: "Your turn. How do you say \(firstCue)?",
-                    expect: first,
-                    patternID: pattern.id,
-                    meaning: firstCue,
-                    speech: [SpeechBit(text: "Your turn. How do you say \(firstCue)?", language: "en")]
-                ),
-                LessonStep(
-                    id: "\(pattern.id)-say-2",
-                    kind: "drill",
-                    say: "Now say: \(nextCue).",
-                    expect: second,
-                    patternID: pattern.id,
-                    meaning: nextCue,
-                    speech: [SpeechBit(text: "Now say: \(nextCue).", language: "en")]
-                ),
-                LessonStep(
-                    id: "\(pattern.id)-role",
-                    kind: "roleplay",
-                    say: scene.say,
-                    expect: scene.expect,
-                    patternID: pattern.id,
-                    meaning: scene.meaning,
-                    speech: scene.speech
-                )
-            ]
+            steps: steps
         )
+    }
+
+    static func lessonPatterns(states: [ReviewState], level: LearnerLevel, now: Date) -> [LearningPattern] {
+        if level == .absoluteBeginner || level == .beginner {
+            let ids = level == .absoluteBeginner ? ["present", "ser-estar"] : ["present", "near-future"]
+            let picked = ids.compactMap { Curriculum.pattern(id: $0) }
+            if picked.count == 2 { return picked }
+        }
+        let allowed = states.filter { level.allows(patternID: $0.patternID) }
+        var result = SessionPlanner.nextStates(allowed, now: now, limit: 2).compactMap { Curriculum.pattern(id: $0.patternID) }
+        if result.isEmpty {
+            result = Array(Curriculum.patterns.filter { level.allows(patternID: $0.id) }.prefix(2))
+        }
+        if result.count == 1, let extra = Curriculum.patterns.first(where: { level.allows(patternID: $0.id) && $0.id != result[0].id }) {
+            result.append(extra)
+        }
+        if result.isEmpty, let first = Curriculum.patterns.first {
+            result = [first]
+        }
+        return result
     }
 
     static func feedback(step: LessonStep, transcript: String, attempt: Int) -> LessonTurn {
@@ -344,14 +545,67 @@ enum OfflineLesson {
         return 2
     }
 
-    private static func spokenCue(from pattern: LearningPattern, index: Int) -> String {
-        guard pattern.exercises.indices.contains(index) else { return pattern.title }
-        let lines = pattern.exercises[index].prompt
+    private struct Phrase {
+        var spanish: String
+        var english: String
+        var pattern: LearningPattern
+    }
+
+    private static func collect(from patterns: [LearningPattern], limit: Int) -> [Phrase] {
+        var used = Set<String>()
+        var result: [Phrase] = []
+        var index = 0
+        let longest = patterns.map(\.exercises.count).max() ?? 0
+        while result.count < limit && index <= longest {
+            var added = false
+            for pattern in patterns where pattern.exercises.indices.contains(index) {
+                let exercise = pattern.exercises[index]
+                guard let spanish = exercise.answers.first else { continue }
+                let key = AnswerCheck.normalize(spanish)
+                if key.isEmpty || used.contains(key) { continue }
+                used.insert(key)
+                result.append(Phrase(spanish: spanish, english: cue(from: exercise), pattern: pattern))
+                added = true
+                if result.count == limit { break }
+            }
+            if !added && index >= longest { break }
+            index += 1
+        }
+        if result.isEmpty, let pattern = patterns.first {
+            result.append(Phrase(spanish: pattern.title, english: pattern.title, pattern: pattern))
+        }
+        return result
+    }
+
+    private static func cue(from exercise: Exercise) -> String {
+        let lines = exercise.prompt
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        guard let last = lines.last else { return pattern.title }
+        guard let last = lines.last else { return exercise.prompt }
         return String(last)
+    }
+
+    private static func made(
+        id: String,
+        kind: String,
+        say: String,
+        expect: String,
+        phrase: String,
+        pattern: LearningPattern,
+        meaning: String,
+        speech: [SpeechBit]
+    ) -> LessonStep {
+        LessonStep(
+            id: id,
+            kind: kind,
+            say: say,
+            expect: expect,
+            patternID: pattern.id,
+            meaning: meaning,
+            speech: speech,
+            phrase: phrase
+        )
     }
 
     private static func scene(for focus: String, phrase: String) -> (say: String, expect: String, meaning: String, speech: [SpeechBit]) {

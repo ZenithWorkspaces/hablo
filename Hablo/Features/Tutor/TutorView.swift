@@ -63,10 +63,9 @@ struct TutorView: View {
                     .font(.system(.footnote, design: .rounded))
                     .foregroundStyle(palette.muted)
             }
+            PaceControl(pace: paceBinding) { model.replaySlow() }
             HStack(spacing: 16) {
                 Button("Repeat") { model.repeatLine() }
-                    .font(.system(.body, design: .rounded))
-                Button("Slower") { model.slower() }
                     .font(.system(.body, design: .rounded))
                 Spacer()
                 Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
@@ -94,6 +93,13 @@ struct TutorView: View {
         }
         .onDisappear { model.end(store: ProgressStore(context: context)) }
     }
+
+    private var paceBinding: Binding<PlaybackSpeed> {
+        Binding(
+            get: { model.pace },
+            set: { model.setPace($0) }
+        )
+    }
 }
 
 @MainActor
@@ -110,6 +116,7 @@ final class LessonSession: ObservableObject {
     @Published var offlineNote = false
     @Published var finished = false
     @Published var closing = ""
+    @Published var pace: PlaybackSpeed = .slow
 
     let handsFree: Bool
     private let speech = SpeechPlayback()
@@ -122,7 +129,8 @@ final class LessonSession: ObservableObject {
     private var ended = false
     private var didRun = false
     private var replay = false
-    private var slow = false
+    private var oncePace: Float?
+    private var paceTouched = false
     private var opening: SessionBrief?
     private var prepared: (plan: LessonPlan, usedOffline: Bool)?
     private var prepareTask: Task<Void, Never>?
@@ -156,8 +164,19 @@ final class LessonSession: ObservableObject {
         }
     }
 
+    func setPace(_ pace: PlaybackSpeed) {
+        paceTouched = true
+        self.pace = pace
+        speech.pace = pace.multiplier
+        AppSettings.setPlaybackSpeed(pace)
+    }
+
     func prepare(store: ProgressStore) {
         let context = store.learnerContext()
+        if !paceTouched {
+            pace = AppSettings.playbackSpeed(for: LearnerLevel.resolve(context.level))
+            speech.pace = pace.multiplier
+        }
         let brief = SessionOpener.tutor(states: store.patternStates(), context: context)
         if topic.isEmpty { topic = brief.topic }
         if opening == nil { opening = brief }
@@ -190,9 +209,9 @@ final class LessonSession: ObservableObject {
         interruptWait()
     }
 
-    func slower() {
-        speech.rate = max(0.32, speech.rate * 0.82)
-        slow = true
+    func replaySlow() {
+        oncePace = 0.6
+        replay = true
         interruptWait()
     }
 
@@ -213,14 +232,14 @@ final class LessonSession: ObservableObject {
         loop?.cancel()
         ended = false
         started = Date()
-        speech.rate = AppSettings.speechRate
+        speech.pace = pace.multiplier
         loop = Task { await work() }
     }
 
     private func run(store: ProgressStore) async {
         HabloAudioSession.conversation()
         replay = false
-        slow = false
+        oncePace = nil
         async let micReady = capture.prepare()
         let context = store.learnerContext()
         let planned = prepared ?? (OfflineLesson.plan(states: store.patternStates(), context: context), false)
@@ -232,7 +251,10 @@ final class LessonSession: ObservableObject {
         if !allowed { capture.markUnavailable() }
         if Task.isCancelled || ended { return }
         var scores: [Int] = []
-        for step in planned.plan.steps {
+        var checkCorrect = 0
+        var checkTotal = 0
+        let steps = LessonDedup.apply(planned.plan).steps
+        for step in steps {
             if Task.isCancelled || ended { return }
             var attempt = 0
             while !Task.isCancelled && !ended {
@@ -246,7 +268,8 @@ final class LessonSession: ObservableObject {
                 let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let aside = LessonAside.detect(trimmed, expect: step.expect) {
                     if aside == .slower {
-                        speech.rate = max(0.32, speech.rate * 0.82)
+                        setPace(pace.slower)
+                        replay = true
                     }
                     if aside == .repeatLast || aside == .slower { continue }
                     phase = .thinking
@@ -280,6 +303,10 @@ final class LessonSession: ObservableObject {
                 await speak(say: result.turn.say, speech: result.turn.speech)
                 if result.turn.advance {
                     if result.turn.quality > 0 { scores.append(result.turn.quality) }
+                    if step.isCheck {
+                        checkTotal += 1
+                        if result.turn.quality >= 4 { checkCorrect += 1 }
+                    }
                     break
                 }
                 attempt += 1
@@ -287,8 +314,13 @@ final class LessonSession: ObservableObject {
         }
         if ended || Task.isCancelled { return }
         let quality = OfflineLesson.sessionQuality(scores)
-        store.reviewPattern(id: planned.plan.patternID, quality: quality)
-        store.bumpCycle(patternIDs: [planned.plan.patternID])
+        let patternIDs = Array(Set(steps.map(\.patternID).filter { !$0.isEmpty }))
+        let reviewed = patternIDs.isEmpty ? [planned.plan.patternID] : patternIDs
+        for id in reviewed {
+            store.reviewPattern(id: id, quality: quality)
+        }
+        store.bumpCycle(patternIDs: reviewed)
+        store.noteComprehension(correct: checkCorrect, total: checkTotal)
         store.recordSession(
             mode: "tutor",
             startedAt: started,
@@ -313,16 +345,23 @@ final class LessonSession: ObservableObject {
     }
 
     private func speak(say: String, speech bits: [SpeechBit]) async {
+        let desired = oncePace ?? pace.multiplier
+        oncePace = nil
+        let rendered = SpeechPace.elevenSpeed(desired)
+        let saved = speech.pace
+        speech.pace = desired
+        speech.renderedPace = rendered
         phase = .speaking
         status = "Speaking"
-        let audio = await TutorRouter.audio(for: say)
+        let audio = await TutorRouter.audio(for: say, speed: desired)
         if let audio, !audio.isEmpty {
-            await speech.speak(say, audio: audio)
+            await speech.speak(say, audio: audio, renderedPace: rendered)
         } else if bits.isEmpty {
             await speech.speak(say, language: Self.voiceLanguage(say))
         } else {
             await speech.speak(pieces: bits)
         }
+        speech.pace = saved
     }
 
     private static func voiceLanguage(_ text: String) -> String {
@@ -333,9 +372,8 @@ final class LessonSession: ObservableObject {
     }
 
     private func consumeControl() -> Bool {
-        let again = replay || slow
+        let again = replay
         replay = false
-        slow = false
         return again
     }
 

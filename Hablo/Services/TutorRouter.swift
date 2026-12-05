@@ -24,7 +24,8 @@ enum TutorRouter {
     }
 
     static func story(context: LearnerContext) async -> (story: Story, usedOffline: Bool) {
-        let fallback = SampleStories.matching(focus: context.focusTopic).first ?? SampleStories.cafe
+        let level = LearnerLevel.resolve(context.level)
+        let fallback = SampleStories.matching(focus: context.focusTopic, level: level).first ?? SampleStories.casa
         guard AppSettings.hasWorker else { return (fallback, false) }
         do {
             let story = try await ProxyTutor.story(context: context)
@@ -37,16 +38,16 @@ enum TutorRouter {
         return (fallback, true)
     }
 
-    static func audio(for text: String) async -> Data? {
+    static func audio(for text: String, speed: Float = 1) async -> Data? {
         guard AppSettings.hasWorker else { return nil }
-        return try? await ProxyTutor.speech(text: text)
+        return try? await ProxyTutor.speech(text: text, speed: SpeechPace.elevenSpeed(speed))
     }
 
     static func lessonPlan(states: [ReviewState], context: LearnerContext) async -> (plan: LessonPlan, usedOffline: Bool) {
         let fallback = OfflineLesson.plan(states: states, context: context)
         guard AppSettings.hasWorker else { return (fallback, false) }
         do {
-            let plan = try await ProxyTutor.lessonPlan(context: context)
+            let plan = LessonDedup.apply(try await ProxyTutor.lessonPlan(context: context))
             if LessonValidator.isValid(plan) {
                 return (plan, false)
             }
@@ -103,9 +104,12 @@ enum ProxyTutor {
         return try await post(path: "v1/story", body: Body(context: context))
     }
 
-    static func speech(text: String) async throws -> Data {
-        struct Body: Encodable { var text: String }
-        return try await postData(path: "v1/tts", body: Body(text: text))
+    static func speech(text: String, speed: Float) async throws -> Data {
+        struct Body: Encodable {
+            var text: String
+            var speed: Double
+        }
+        return try await postData(path: "v1/tts", body: Body(text: text, speed: Double(speed)))
     }
 
     static func lessonPlan(context: LearnerContext) async throws -> LessonPlan {

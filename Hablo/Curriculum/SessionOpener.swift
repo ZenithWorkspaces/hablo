@@ -58,12 +58,17 @@ enum SessionOpener {
 enum PreparedSpeech {
     private static var clips: [String: Data] = [:]
 
-    static func store(text: String, data: Data) {
+    static func store(text: String, speed: Float, data: Data) {
         guard !data.isEmpty else { return }
-        clips[text] = data
+        clips[key(text, speed: speed)] = data
     }
 
-    static func clip(for text: String) -> Data? {
-        clips[text]
+    static func clip(for text: String, speed: Float) -> Data? {
+        clips[key(text, speed: speed)]
+    }
+
+    private static func key(_ text: String, speed: Float) -> String {
+        let scaled = Int((speed * 100).rounded())
+        return "\(text)\n@\(scaled)"
     }
 }

@@ -95,14 +95,18 @@ final class ChatSessionModel: ObservableObject {
     func prepare(store: ProgressStore) {
         guard !prepared else { return }
         prepared = true
-        let brief = SessionOpener.talk(store.learnerContext())
+        let context = store.learnerContext()
+        let brief = SessionOpener.talk(context)
         topic = brief.topic
         messages = [ChatLine(role: "tutor", text: brief.say)]
-        speech.rate = AppSettings.speechRate
+        let desired = AppSettings.playbackSpeed(for: LearnerLevel.resolve(context.level)).multiplier
+        let rendered = SpeechPace.elevenSpeed(desired)
+        speech.pace = desired
+        speech.renderedPace = rendered
         Task {
             HabloAudioSession.playback()
-            if let audio = await TutorRouter.audio(for: brief.say) {
-                await speech.speak(brief.say, audio: audio)
+            if let audio = await TutorRouter.audio(for: brief.say, speed: desired) {
+                await speech.speak(brief.say, audio: audio, renderedPace: rendered)
             } else {
                 await speech.speak(pieces: brief.speech)
             }

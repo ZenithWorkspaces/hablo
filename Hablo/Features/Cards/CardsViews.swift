@@ -317,15 +317,16 @@ final class CardsSessionModel: ObservableObject {
             store.bumpCycle(patternIDs: exercises.compactMap(\.patternID))
         }
         if exercises.isEmpty { finished = true }
-        let brief = SessionOpener.cards(states: store.patternStates(), context: store.learnerContext(), pack: pack)
+        let context = store.learnerContext()
+        let brief = SessionOpener.cards(states: store.patternStates(), context: context, pack: pack)
         opening = brief
         topic = brief.topic
+        speech.pace = AppSettings.playbackSpeed(for: LearnerLevel.resolve(context.level)).multiplier
     }
 
     func begin() {
         guard !began, !finished else { return }
         began = true
-        speech.rate = AppSettings.speechRate
         let summary = introPattern?.summary
         Task {
             HabloAudioSession.playback()
