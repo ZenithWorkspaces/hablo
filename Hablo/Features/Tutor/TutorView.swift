@@ -5,7 +5,10 @@ struct TutorView: View {
     @Environment(\.hablo) private var palette
     @Environment(\.modelContext) private var context
     @StateObject private var model: LessonSession
+    @State private var gate: Gate = .pending
     var handsFree: Bool
+
+    private enum Gate { case pending, placement, lesson }
 
     init(handsFree: Bool = false) {
         self.handsFree = handsFree
@@ -13,6 +16,37 @@ struct TutorView: View {
     }
 
     var body: some View {
+        Group {
+            switch gate {
+            case .pending:
+                palette.paper
+            case .placement:
+                PlacementView(handsFree: handsFree) {
+                    openLesson()
+                }
+            case .lesson:
+                lessonBody
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(palette.paper.ignoresSafeArea())
+        .navigationTitle(gate == .placement ? "Placement" : "Tutor")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard gate == .pending else { return }
+            let store = ProgressStore(context: context)
+            if store.profile().placementDone {
+                gate = .lesson
+                model.prepare(store: store)
+                if handsFree { model.startIfNeeded(store: store) }
+            } else {
+                gate = .placement
+            }
+        }
+        .onDisappear { model.end(store: ProgressStore(context: context)) }
+    }
+
+    private var lessonBody: some View {
         VStack(spacing: 24) {
             Text(model.status)
                 .font(.system(.largeTitle, design: .rounded).weight(.semibold))
@@ -35,6 +69,8 @@ struct TutorView: View {
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
             }
             .buttonStyle(.plain)
+
+            TutorCaption(bits: model.captionBits, index: model.captionIndex, live: model.captionLive)
 
             if model.showWords {
                 if !model.promptSpanish.isEmpty {
@@ -82,16 +118,13 @@ struct TutorView: View {
             }
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.paper.ignoresSafeArea())
-        .navigationTitle("Tutor")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            let store = ProgressStore(context: context)
-            model.prepare(store: store)
-            if handsFree { model.startIfNeeded(store: store) }
-        }
-        .onDisappear { model.end(store: ProgressStore(context: context)) }
+    }
+
+    private func openLesson() {
+        let store = ProgressStore(context: context)
+        gate = .lesson
+        model.prepare(store: store)
+        if handsFree { model.startIfNeeded(store: store) }
     }
 
     private var paceBinding: Binding<PlaybackSpeed> {
@@ -117,6 +150,9 @@ final class LessonSession: ObservableObject {
     @Published var finished = false
     @Published var closing = ""
     @Published var pace: PlaybackSpeed = .slow
+    @Published var captionBits: [SpeechBit] = []
+    @Published var captionIndex = 0
+    @Published var captionLive = false
 
     let handsFree: Bool
     private let speech = SpeechPlayback()
@@ -178,7 +214,11 @@ final class LessonSession: ObservableObject {
             speech.pace = pace.multiplier
         }
         let brief = SessionOpener.tutor(states: store.patternStates(), context: context)
-        if topic.isEmpty { topic = brief.topic }
+        let openingTitle = OfflineLesson.lessonPatterns(
+            states: store.patternStates(),
+            level: LearnerLevel.resolve(context.level)
+        ).first?.title ?? brief.topic
+        if topic.isEmpty { topic = openingTitle }
         if opening == nil { opening = brief }
         guard prepareTask == nil else { return }
         prepareTask = Task {
@@ -226,6 +266,8 @@ final class LessonSession: ObservableObject {
         HabloAudioSession.end()
         phase = .done
         status = "Done"
+        captionLive = false
+        captionBits = []
     }
 
     private func begin(_ work: @escaping () async -> Void) {
@@ -345,6 +387,12 @@ final class LessonSession: ObservableObject {
     }
 
     private func speak(say: String, speech bits: [SpeechBit]) async {
+        let pieces = bits.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let shown = pieces.isEmpty ? [SpeechBit(text: say, language: Self.voiceLanguage(say))] : pieces
+        captionBits = shown.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        captionIndex = 0
+        captionLive = !captionBits.isEmpty
+        defer { captionLive = false }
         let desired = oncePace ?? pace.multiplier
         oncePace = nil
         let rendered = SpeechPace.elevenSpeed(desired)
@@ -354,12 +402,12 @@ final class LessonSession: ObservableObject {
         phase = .speaking
         status = "Speaking"
         let audio = await TutorRouter.audio(for: say, speed: desired)
-        if let audio, !audio.isEmpty {
-            await speech.speak(say, audio: audio, renderedPace: rendered)
-        } else if bits.isEmpty {
-            await speech.speak(say, language: Self.voiceLanguage(say))
-        } else {
-            await speech.speak(pieces: bits)
+        if Task.isCancelled || ended {
+            speech.pace = saved
+            return
+        }
+        await speech.speak(say, audio: audio, renderedPace: rendered, pieces: captionBits) { index in
+            self.captionIndex = index
         }
         speech.pace = saved
     }

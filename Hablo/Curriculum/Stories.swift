@@ -78,7 +78,7 @@ enum SampleStories {
             return [casa, cafe]
         case .upperBeginner:
             return [casa, cafe, dinner, leak]
-        case .intermediate:
+        case .intermediate, .upperIntermediate, .advanced:
             return all
         }
     }

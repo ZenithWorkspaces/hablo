@@ -6,6 +6,8 @@ enum LearnerLevel: String, CaseIterable, Identifiable, Codable {
     case beginner
     case upperBeginner = "upper-beginner"
     case intermediate
+    case upperIntermediate = "upper-intermediate"
+    case advanced
 
     var id: String { rawValue }
 
@@ -15,6 +17,8 @@ enum LearnerLevel: String, CaseIterable, Identifiable, Codable {
         case .beginner: return "Beginner"
         case .upperBeginner: return "Upper beginner"
         case .intermediate: return "Intermediate"
+        case .upperIntermediate: return "Upper intermediate"
+        case .advanced: return "Advanced"
         }
     }
 
@@ -45,6 +49,10 @@ enum LearnerLevel: String, CaseIterable, Identifiable, Codable {
             return .upperBeginner
         case "intermediate", "stretching":
             return .intermediate
+        case "upper-intermediate", "upperintermediate", "upper intermediate":
+            return .upperIntermediate
+        case "advanced":
+            return .advanced
         case "returning", "":
             return .absoluteBeginner
         default:
@@ -69,8 +77,26 @@ enum LearnerLevel: String, CaseIterable, Identifiable, Codable {
             return ["present", "ser-estar", "gustar", "near-future", "cognate-tion", "cognate-ty", "stem-changes", "g-group"].contains(patternID)
         case .upperBeginner:
             return patternID != "imperfect" && patternID != "irregular-preterite"
-        case .intermediate:
+        case .intermediate, .upperIntermediate, .advanced:
             return true
+        }
+    }
+
+    /// Patterns a lesson should open on. Basics stay below this list once the level is past them.
+    var teachingPatternIDs: [String] {
+        switch self {
+        case .absoluteBeginner:
+            return ["present", "ser-estar"]
+        case .beginner:
+            return ["near-future", "ser-estar", "gustar", "present"]
+        case .upperBeginner:
+            return ["preterite", "near-future", "g-group", "stem-changes"]
+        case .intermediate:
+            return ["imperfect", "preterite", "irregular-preterite", "gustar"]
+        case .upperIntermediate:
+            return ["imperfect", "irregular-preterite", "preterite"]
+        case .advanced:
+            return ["irregular-preterite", "imperfect", "preterite"]
         }
     }
 }
@@ -82,6 +108,8 @@ struct LearnerContext: Codable, Equatable {
     var shakyPatterns: [String]
     var solidPatterns: [String]
     var shakyPatternIDs: [String]
+    /// Spanish he already showed he knows. Lessons should not open on these.
+    var knownPhrases: [String] = []
 
     static let preview = LearnerContext(
         name: "Alex",
@@ -120,6 +148,10 @@ class LearnerProfile {
     var levelRaw: String
     var enabledPacksRaw: String
     var createdAt: Date
+    /// Nil until a placement check finishes or he picks a level himself.
+    /// Older profiles keep nil, so the tutor still offers the check.
+    var didPlace: Bool? = nil
+    var knownPhrasesRaw: String? = nil
 
     init(name: String = "Alex", focusTopic: String = "Everyday life", levelRaw: String = LearnerLevel.absoluteBeginner.rawValue) {
         self.name = name
@@ -127,6 +159,18 @@ class LearnerProfile {
         self.levelRaw = levelRaw
         self.enabledPacksRaw = ""
         self.createdAt = Date()
+        self.didPlace = false
+        self.knownPhrasesRaw = nil
+    }
+
+    var placementDone: Bool {
+        get { didPlace ?? false }
+        set { didPlace = newValue }
+    }
+
+    var knownPhrases: [String] {
+        get { KnownPhrases.decode(knownPhrasesRaw) }
+        set { knownPhrasesRaw = KnownPhrases.encode(newValue) }
     }
 
     var level: LearnerLevel {

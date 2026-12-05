@@ -74,6 +74,56 @@ struct FlowLayout: Layout {
     }
 }
 
+struct TutorCaption: View {
+    @Environment(\.hablo) private var palette
+    var bits: [SpeechBit]
+    var index: Int
+    var live: Bool
+
+    var body: some View {
+        Group {
+            if bits.isEmpty {
+                EmptyView()
+            } else if live, bits.indices.contains(index) {
+                styled(bits[index])
+            } else {
+                Text(combined)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: bits.isEmpty ? 0 : 88, alignment: .top)
+    }
+
+    private func styled(_ bit: SpeechBit) -> some View {
+        Text(bit.text)
+            .font(font(for: bit))
+            .foregroundStyle(color(for: bit))
+            .multilineTextAlignment(.center)
+            .lineLimit(4)
+    }
+
+    private var combined: AttributedString {
+        var result = AttributedString()
+        for (offset, bit) in bits.enumerated() {
+            if offset > 0 { result += AttributedString(" ") }
+            var piece = AttributedString(bit.text)
+            piece.font = .system(.title2, design: .rounded).weight(bit.language == "es" ? .semibold : .regular)
+            piece.foregroundColor = color(for: bit)
+            result += piece
+        }
+        return result
+    }
+
+    private func font(for bit: SpeechBit) -> Font {
+        .system(.title2, design: .rounded).weight(bit.language == "es" ? .semibold : .regular)
+    }
+
+    private func color(for bit: SpeechBit) -> Color {
+        bit.language == "es" ? palette.accent : palette.muted
+    }
+}
+
 struct PaceControl: View {
     @Environment(\.hablo) private var palette
     @Binding var pace: PlaybackSpeed

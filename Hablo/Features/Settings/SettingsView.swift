@@ -22,6 +22,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                NavigationLink("Placement") { PlacementView() }
             }
 
             Section("Speed") {
@@ -73,7 +74,14 @@ struct SettingsView: View {
         Binding(
             get: { profiles.first?.level ?? .absoluteBeginner },
             set: { level in
-                ProgressStore(context: context).updateProfile { $0.level = level }
+                ProgressStore(context: context).updateProfile { profile in
+                    let changed = profile.level != level
+                    profile.level = level
+                    if changed {
+                        profile.placementDone = true
+                        profile.knownPhrases = []
+                    }
+                }
             }
         )
     }
