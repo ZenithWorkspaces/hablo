@@ -9,10 +9,9 @@ struct PlacementView: View {
     var onComplete: (() -> Void)?
 
     @State private var speech = SpeechPlayback()
-    @State private var items: [PlacementItem] = []
+    @State private var items: [PlacementItem] = PlacementBank.items
     @State private var offline = false
     @State private var phase: Phase = .intro
-    @State private var armed = false
     @State private var cursor = 0
     @State private var marks: [PlacementGrade.Mark] = []
     @State private var result: LearnerLevel?
@@ -40,7 +39,7 @@ struct PlacementView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .task { await load() }
         .onDisappear { speech.stop() }
     }
@@ -59,11 +58,20 @@ struct PlacementView: View {
                     .foregroundStyle(palette.accentInk)
                     .frame(maxWidth: .infinity, minHeight: handsFree ? 160 : 96)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
             }
-            .buttonStyle(.plain)
-            Button("Skip", action: skip)
-                .font(.system(.body, design: .rounded))
-                .foregroundStyle(palette.muted)
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("placement.start")
+            Button(action: skip) {
+                Text("Skip")
+                    .font(.system(.body, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("placement.skip")
         }
     }
 
@@ -82,9 +90,11 @@ struct PlacementView: View {
                         .foregroundStyle(palette.accentInk)
                         .frame(width: handsFree ? 112 : 88, height: handsFree ? 112 : 88)
                         .background(palette.accent, in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HabloTapStyle())
                 .accessibilityLabel("Play")
+                .accessibilityIdentifier("placement.play")
             } else {
                 Text(item.stimulus)
                     .font(.system(.title, design: .rounded).weight(item.stimulusIsSpanish ? .semibold : .regular))
@@ -106,8 +116,10 @@ struct PlacementView: View {
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .stroke(palette.line, lineWidth: 1)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("placement.choice.\(index)")
             }
         }
     }
@@ -123,6 +135,7 @@ struct PlacementView: View {
         }
         .frame(height: 4)
         .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
     private var resultView: some View {
@@ -136,26 +149,23 @@ struct PlacementView: View {
                     .foregroundStyle(palette.accentInk)
                     .frame(maxWidth: .infinity, minHeight: handsFree ? 160 : 96)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("placement.continue")
         }
     }
 
     private func load() async {
-        guard items.isEmpty else { return }
         let loaded = await TutorRouter.placement(context: ProgressStore(context: context).learnerContext())
-        items = loaded.items
-        offline = loaded.usedOffline
-        beginIfReady()
+        items = PlacementQueue.nextItems(current: items, fetched: loaded.items, started: phase != .intro)
+        if phase == .intro {
+            offline = loaded.usedOffline
+        }
     }
 
     private func start() {
-        armed = true
-        beginIfReady()
-    }
-
-    private func beginIfReady() {
-        guard armed, !items.isEmpty, phase == .intro else { return }
+        guard phase == .intro, !items.isEmpty else { return }
         phase = .asking
         cursor = 0
         if items[0].kind == "listen" {

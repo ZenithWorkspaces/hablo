@@ -38,20 +38,30 @@ struct ChatView: View {
                 AccentKeys { model.draft.append($0) }
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Escribe en español", text: $model.draft, axis: .vertical)
+                        .accessibilityIdentifier("chat.draft")
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.sentences)
                         .lineLimit(1...4)
-                    Button("Send") {
+                    Button {
                         Task { await model.send(store: ProgressStore(context: context)) }
+                    } label: {
+                        Text("Send")
+                            .font(.system(.body, design: .rounded).weight(.medium))
+                            .foregroundStyle(palette.accentInk)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(palette.accent, in: Capsule())
+                            .contentShape(Capsule())
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(HabloTapStyle())
                     .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
+                    .accessibilityIdentifier("chat.send")
                 }
             }
             .padding(16)
             .background(palette.paper)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Chat")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.prepare(store: ProgressStore(context: context)) }

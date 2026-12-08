@@ -63,18 +63,35 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zenithworkspaces.hablo.tests
         GENERATE_INFOPLIST_FILE: YES
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+  HabloUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: HabloUITests
+    dependencies:
+      - target: Hablo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zenithworkspaces.hablo.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Hablo
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 schemes:
   Hablo:
     build:
       targets:
         Hablo: all
         HabloTests: [test]
+        HabloUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - HabloTests
+        - name: HabloUITests
+          parallelizable: false
+          randomExecutionOrder: false
     archive:
       config: Release
     profile:

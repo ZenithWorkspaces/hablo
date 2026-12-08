@@ -29,10 +29,10 @@ struct TutorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle(gate == .placement ? "Placement" : "Tutor")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
+        .task {
             guard gate == .pending else { return }
             let store = ProgressStore(context: context)
             if store.profile().placementDone {
@@ -67,8 +67,10 @@ struct TutorView: View {
                     .foregroundStyle(palette.accentInk)
                     .frame(maxWidth: .infinity, minHeight: handsFree ? 220 : 140)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("tutor.start")
 
             TutorCaption(bits: model.captionBits, index: model.captionIndex, live: model.captionLive)
 
@@ -91,8 +93,19 @@ struct TutorView: View {
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Send") { model.sendTyped() }
-                    .buttonStyle(.borderedProminent)
+                Button {
+                    model.sendTyped()
+                } label: {
+                    Text("Send")
+                        .font(.system(.body, design: .rounded).weight(.medium))
+                        .foregroundStyle(palette.accentInk)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(palette.accent, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("tutor.send")
             }
             if model.offlineNote {
                 Text("Offline")
@@ -101,15 +114,40 @@ struct TutorView: View {
             }
             PaceControl(pace: paceBinding) { model.replaySlow() }
             HStack(spacing: 16) {
-                Button("Repeat") { model.repeatLine() }
-                    .font(.system(.body, design: .rounded))
+                Button {
+                    model.repeatLine()
+                } label: {
+                    Text("Repeat")
+                        .font(.system(.body, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("tutor.repeat")
                 Spacer()
-                Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
-                    .font(.system(.body, design: .rounded))
-                    .foregroundStyle(palette.muted)
-                Button("End") { model.end(store: ProgressStore(context: context)) }
-                    .font(.system(.title3, design: .rounded))
-                    .foregroundStyle(palette.accent)
+                Button {
+                    model.showWords.toggle()
+                } label: {
+                    Text(model.showWords ? "Hide words" : "Show words")
+                        .font(.system(.body, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("tutor.words")
+                Button {
+                    model.end(store: ProgressStore(context: context))
+                } label: {
+                    Text("End")
+                        .font(.system(.title3, design: .rounded))
+                        .foregroundStyle(palette.accent)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("tutor.end")
             }
             if model.finished {
                 Text(model.closing)

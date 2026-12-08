@@ -40,7 +40,8 @@ struct HomeView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("home.focus")
 
                     NavigationLink {
                         ProgressScreen()
@@ -63,7 +64,8 @@ struct HomeView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("home.progress")
 
                     VStack(spacing: 12) {
                         modeLink(
@@ -110,13 +112,14 @@ struct HomeView: View {
                 }
                 .padding(24)
             }
-            .background(palette.paper.ignoresSafeArea())
+            .habloPaper()
             .navigationTitle("Hablo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Settings") { SettingsView() }
                         .foregroundStyle(palette.muted)
+                        .accessibilityIdentifier("home.settings")
                 }
             }
         }
@@ -187,8 +190,10 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(palette.line))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HabloTapStyle())
+        .accessibilityIdentifier("home.\(title.lowercased())")
     }
 }
 
@@ -215,11 +220,19 @@ struct FocusSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ForEach(Self.presets, id: \.self) { preset in
-                        Button(preset) { save(preset) }
-                            .font(.title3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                            .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        Button {
+                            save(preset)
+                        } label: {
+                            Text(preset)
+                                .font(.title3)
+                                .foregroundStyle(palette.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .accessibilityIdentifier("focus.\(preset)")
                     }
                     TextField("Or write your own", text: $custom)
                         .textFieldStyle(.roundedBorder)
@@ -228,7 +241,7 @@ struct FocusSheet: View {
                 }
                 .padding(24)
             }
-            .background(palette.paper.ignoresSafeArea())
+            .habloPaper()
             .navigationTitle("Focus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

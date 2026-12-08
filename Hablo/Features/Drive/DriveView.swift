@@ -27,9 +27,11 @@ struct DriveView: View {
                     .foregroundStyle(palette.accentInk)
                     .frame(maxWidth: .infinity, minHeight: 220)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HabloTapStyle())
             .accessibilityLabel(model.buttonTitle)
+            .accessibilityIdentifier("drive.start")
 
             if model.showWords, !model.caption.isEmpty {
                 Text(model.caption)
@@ -40,11 +42,18 @@ struct DriveView: View {
 
             if !model.choices.isEmpty {
                 ForEach(model.choices, id: \.self) { choice in
-                    Button(choice) { model.choose(choice) }
-                        .font(.title3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Button {
+                        model.choose(choice)
+                    } label: {
+                        Text(choice)
+                            .font(.title3)
+                            .foregroundStyle(palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                            .background(palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(HabloTapStyle())
                 }
             }
 
@@ -53,8 +62,19 @@ struct DriveView: View {
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Send") { model.sendTyped() }
-                    .buttonStyle(.borderedProminent)
+                Button {
+                    model.sendTyped()
+                } label: {
+                    Text("Send")
+                        .font(.system(.body, design: .rounded).weight(.medium))
+                        .foregroundStyle(palette.accentInk)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(palette.accent, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("drive.send")
             }
 
             if model.offlineNote {
@@ -71,21 +91,51 @@ struct DriveView: View {
                 } label: {
                     Text("Lesson")
                         .font(.system(.title3, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
                 }
-                Button("Story") { model.storyTapped(store: ProgressStore(context: context)) }
-                    .font(.system(.title3, design: .rounded))
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("drive.lesson")
+                Button {
+                    model.storyTapped(store: ProgressStore(context: context))
+                } label: {
+                    Text("Story")
+                        .font(.system(.title3, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("drive.story")
                 Spacer()
-                Button(model.showWords ? "Hide words" : "Show words") { model.showWords.toggle() }
-                    .font(.body)
-                    .foregroundStyle(palette.muted)
+                Button {
+                    model.showWords.toggle()
+                } label: {
+                    Text(model.showWords ? "Hide words" : "Show words")
+                        .font(.body)
+                        .foregroundStyle(palette.muted)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
                 Spacer()
-                Button("End") { model.end(store: ProgressStore(context: context)) }
-                    .font(.title3)
+                Button {
+                    model.end(store: ProgressStore(context: context))
+                } label: {
+                    Text("End")
+                        .font(.title3)
+                        .foregroundStyle(palette.accent)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("drive.end")
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Drive")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.prepare(store: ProgressStore(context: context)) }
@@ -200,6 +250,8 @@ final class DriveSessionModel: ObservableObject {
         loop?.cancel()
         speech.stop()
         releaseWaits(with: "")
+        phase = .thinking
+        status = "One moment"
         begin { await self.runStory(store: store) }
     }
 
