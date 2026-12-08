@@ -59,6 +59,23 @@ final class PlacementTests: XCTestCase {
         XCTAssertFalse(PlacementValidator.isValid(reversed))
     }
 
+    func testPlacementCanStartBeforeAWorkerReply() {
+        let bank = PlacementBank.items
+        let swapped = Array(bank.reversed())
+        XCTAssertEqual(
+            PlacementQueue.nextItems(current: [], fetched: [], started: false).map(\.id),
+            bank.map(\.id)
+        )
+        XCTAssertEqual(
+            PlacementQueue.nextItems(current: bank, fetched: swapped, started: false).map(\.id),
+            swapped.map(\.id)
+        )
+        XCTAssertEqual(
+            PlacementQueue.nextItems(current: bank, fetched: swapped, started: true).map(\.id),
+            bank.map(\.id)
+        )
+    }
+
     func testKnownPhrasesDropDuplicates() {
         XCTAssertEqual(KnownPhrases.unique(["hablo", "Hablo", "Voy a comer"]), ["hablo", "Voy a comer"])
         XCTAssertNil(KnownPhrases.encode([]))

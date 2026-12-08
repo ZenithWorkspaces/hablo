@@ -13,10 +13,11 @@ struct HabloApp: App {
             StoryRecord.self,
             StudySession.self
         ])
+        let uiTest = ProcessInfo.processInfo.arguments.contains("-ui-testing")
         do {
             container = try ModelContainer(
                 for: schema,
-                configurations: [ModelConfiguration(isStoredInMemoryOnly: false)]
+                configurations: [ModelConfiguration(isStoredInMemoryOnly: uiTest)]
             )
         } catch {
             fatalError("Hablo could not open its local store. \(error)")

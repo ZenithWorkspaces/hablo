@@ -23,22 +23,38 @@ struct ListenLibraryView: View {
                     Text(featured.summary)
                         .font(.subheadline)
                         .foregroundStyle(palette.muted)
-                    NavigationLink("Start") {
+                    NavigationLink {
                         ListenPlayerView(story: featured)
+                    } label: {
+                        Text("Start")
+                            .font(.system(.title3, design: .rounded).weight(.medium))
+                            .foregroundStyle(palette.accentInk)
+                            .frame(maxWidth: .infinity, minHeight: 56)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("listen.start")
                 }
                 if offlineNote {
-                    Text("On this phone")
+                    Text("Offline")
                         .font(.subheadline)
                         .foregroundStyle(palette.muted)
                 }
                 if AppSettings.hasWorker {
-                    Button(making ? "Making a story…" : "New story") {
+                    Button {
                         Task { await makeStory() }
+                    } label: {
+                        Text(making ? "Making a story…" : "New story")
+                            .font(.system(.title3, design: .rounded))
+                            .foregroundStyle(palette.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(HabloTapStyle())
                     .disabled(making)
+                    .accessibilityIdentifier("listen.new")
                 }
                 if let fresh {
                     storyLink(fresh, fits: true)
@@ -49,7 +65,7 @@ struct ListenLibraryView: View {
             }
             .padding(24)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Listen")
         .navigationBarTitleDisplayMode(.inline)
         .task { await prepareFeatured() }
@@ -86,7 +102,8 @@ struct ListenLibraryView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HabloTapStyle())
+        .accessibilityIdentifier("listen.story.\(story.id)")
     }
 
     private func fits(_ story: Story) -> Bool {
@@ -128,12 +145,19 @@ struct ListenPlayerView: View {
                         .foregroundStyle(palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
-                        Button(choice) { model.answer(index, store: ProgressStore(context: context)) }
-                            .font(HabloFont.spanish(.body))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                            .background(background(for: index), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .foregroundStyle(palette.ink)
+                        Button {
+                            model.answer(index, store: ProgressStore(context: context))
+                        } label: {
+                            Text(choice)
+                                .font(HabloFont.spanish(.body))
+                                .foregroundStyle(palette.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .background(background(for: index), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .accessibilityIdentifier("listen.choice.\(index)")
                     }
                     if let note = model.questionNote {
                         Text(note)
@@ -148,10 +172,18 @@ struct ListenPlayerView: View {
                 } else {
                     Text(model.phase == .paused ? "Paused" : "Playing")
                         .foregroundStyle(palette.muted)
-                    Button(model.phase == .paused ? "Resume" : "Pause") {
+                    Button {
                         model.togglePause()
+                    } label: {
+                        Text(model.phase == .paused ? "Resume" : "Pause")
+                            .font(.system(.title3, design: .rounded))
+                            .foregroundStyle(palette.ink)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 8)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("listen.pause")
                 }
 
                 PaceControl(pace: paceBinding) { model.replaySlow() }
@@ -166,7 +198,7 @@ struct ListenPlayerView: View {
             }
             .padding(24)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             model.applyLevel(ProgressStore(context: context).profile().level)
@@ -214,13 +246,22 @@ struct MeaningSheet: View {
                     .font(.title3)
                     .foregroundStyle(palette.muted)
             }
-            Button("Close") { dismiss() }
-                .buttonStyle(.bordered)
+            Button {
+                dismiss()
+            } label: {
+                Text("Close")
+                    .font(.system(.title3, design: .rounded))
+                    .foregroundStyle(palette.ink)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("meaning.close")
             Spacer()
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
     }
 }
 

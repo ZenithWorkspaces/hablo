@@ -15,8 +15,17 @@ struct ProgressScreen: View {
                     Text(profiles.first?.level.title ?? LearnerLevel.absoluteBeginner.title)
                         .font(.title2)
                         .foregroundStyle(palette.ink)
-                    NavigationLink("Placement") { PlacementView() }
-                        .foregroundStyle(palette.accent)
+                    NavigationLink {
+                        PlacementView()
+                    } label: {
+                        Text("Placement")
+                            .foregroundStyle(palette.accent)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("progress.placement")
                 }
 
                 ForEach(families, id: \.self) { family in
@@ -69,7 +78,7 @@ struct ProgressScreen: View {
             }
             .padding(24)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Progress")
         .navigationBarTitleDisplayMode(.inline)
     }

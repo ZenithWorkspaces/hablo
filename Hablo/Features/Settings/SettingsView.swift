@@ -23,6 +23,7 @@ struct SettingsView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
                 NavigationLink("Placement") { PlacementView() }
+                    .accessibilityIdentifier("settings.placement")
             }
 
             Section("Speed") {
@@ -39,6 +40,7 @@ struct SettingsView: View {
                     Task { await saveAndCheck() }
                 }
                 .disabled(checking)
+                .accessibilityIdentifier("settings.save")
                 if !status.isEmpty {
                     Text(status)
                         .font(.footnote)
@@ -48,7 +50,7 @@ struct SettingsView: View {
 
         }
         .scrollContentBackground(.hidden)
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {

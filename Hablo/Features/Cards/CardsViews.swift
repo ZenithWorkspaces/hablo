@@ -36,7 +36,8 @@ struct CardsHomeView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("cards.patterns")
 
                 Text("Vocab")
                     .font(.headline)
@@ -50,10 +51,18 @@ struct CardsHomeView: View {
                                     .foregroundStyle(palette.ink)
                             }
                             if enabled.contains(pack.id) {
-                                NavigationLink("Practice") {
+                                NavigationLink {
                                     CardsSessionView(pack: pack)
+                                } label: {
+                                    Text("Practice")
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.vertical, 8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
                                 }
-                                .font(.body.weight(.medium))
+                                .buttonStyle(HabloTapStyle())
+                                .accessibilityIdentifier("cards.practice.\(pack.id)")
                             }
                         }
                     }
@@ -61,7 +70,7 @@ struct CardsHomeView: View {
             }
             .padding(24)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle("Cards")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -104,8 +113,18 @@ struct CardsSessionView: View {
                     Text(model.topic)
                         .font(.system(.largeTitle, design: .rounded).weight(.semibold))
                         .foregroundStyle(palette.ink)
-                    Button("Start") { model.begin() }
-                        .buttonStyle(.borderedProminent)
+                    Button {
+                        model.begin()
+                    } label: {
+                        Text("Start")
+                            .font(.system(.title3, design: .rounded).weight(.medium))
+                            .foregroundStyle(palette.accentInk)
+                            .frame(maxWidth: .infinity, minHeight: 56)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("cards.start")
                 } else if let exercise = model.current {
                     if !model.topic.isEmpty {
                         Text(model.topic)
@@ -120,7 +139,7 @@ struct CardsSessionView: View {
             }
             .padding(24)
         }
-        .background(palette.paper.ignoresSafeArea())
+        .habloPaper()
         .navigationTitle(pack?.title ?? "Patterns")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -142,8 +161,18 @@ struct CardsSessionView: View {
                     .font(.system(.body, design: .rounded))
                     .foregroundStyle(palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Go") { model.dismissIntro() }
-                    .buttonStyle(.borderedProminent)
+                Button {
+                    model.dismissIntro()
+                } label: {
+                    Text("Go")
+                        .font(.system(.title3, design: .rounded).weight(.medium))
+                        .foregroundStyle(palette.accentInk)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("cards.go")
             } else {
                 Text(cue(exercise))
                     .font(.system(.largeTitle, design: .rounded).weight(.semibold))
@@ -159,35 +188,84 @@ struct CardsSessionView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     AccentKeys { model.draft.append($0) }
-                    HStack {
-                        Button("Check") { model.submit(store: ProgressStore(context: context)) }
-                            .buttonStyle(.borderedProminent)
-                        Button(model.hearing ? "Listening" : "Say it") {
-                            model.listen(store: ProgressStore(context: context))
-                        }
-                        .disabled(model.hearing)
-                        Button("Choices") { model.showChoices = true }
+                    if !model.hearingNote.isEmpty {
+                        Text(model.hearingNote)
+                            .font(.subheadline)
                             .foregroundStyle(palette.muted)
+                    }
+                    HStack {
+                        Button {
+                            model.submit(store: ProgressStore(context: context))
+                        } label: {
+                            Text("Check")
+                                .font(.system(.body, design: .rounded).weight(.medium))
+                                .foregroundStyle(palette.accentInk)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(palette.accent, in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .accessibilityIdentifier("cards.check")
+                        Button {
+                            model.listen(store: ProgressStore(context: context))
+                        } label: {
+                            Text(model.hearing ? "Listening" : "Say it")
+                                .font(.system(.body, design: .rounded))
+                                .foregroundStyle(palette.ink)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .disabled(model.hearing)
+                        .accessibilityIdentifier("cards.say")
+                        Button {
+                            model.showChoices = true
+                        } label: {
+                            Text("Choices")
+                                .font(.system(.body, design: .rounded))
+                                .foregroundStyle(palette.muted)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .accessibilityIdentifier("cards.choices")
                     }
                 } else {
                     ForEach(exercise.choices, id: \.self) { choice in
-                        Button(choice) {
+                        Button {
                             if model.feedback == nil {
                                 model.choose(choice, store: ProgressStore(context: context))
                             }
+                        } label: {
+                            Text(choice)
+                                .font(HabloFont.spanish(.title3))
+                                .foregroundStyle(choiceInk(choice, exercise: exercise))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding()
+                                .background(choiceFill(choice, exercise: exercise), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.line))
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
-                        .font(HabloFont.spanish(.title3))
-                        .foregroundStyle(choiceInk(choice, exercise: exercise))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(choiceFill(choice, exercise: exercise), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.line))
+                        .buttonStyle(HabloTapStyle())
                         .disabled(model.feedback != nil)
                     }
                     if model.feedback == nil {
-                        Button(model.hearing ? "Listening" : "Say it") {
-                            model.listen(store: ProgressStore(context: context))
+                        if !model.hearingNote.isEmpty {
+                            Text(model.hearingNote)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.muted)
                         }
+                        Button {
+                            model.listen(store: ProgressStore(context: context))
+                        } label: {
+                            Text(model.hearing ? "Listening" : "Say it")
+                                .font(.system(.body, design: .rounded))
+                                .foregroundStyle(palette.ink)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HabloTapStyle())
                         .disabled(model.hearing)
                     }
                 }
@@ -197,10 +275,18 @@ struct CardsSessionView: View {
                         .font(.system(.body, design: .rounded))
                         .foregroundStyle(palette.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(model.index + 1 >= model.exercises.count ? "Finish" : "Continue") {
+                    Button {
                         model.advance(store: ProgressStore(context: context), pack: pack)
+                    } label: {
+                        Text(model.index + 1 >= model.exercises.count ? "Finish" : "Continue")
+                            .font(.system(.title3, design: .rounded).weight(.medium))
+                            .foregroundStyle(palette.accentInk)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(HabloTapStyle())
+                    .accessibilityIdentifier("cards.continue")
                 }
             }
         }
@@ -246,8 +332,18 @@ struct CardsSessionView: View {
             Text("\(model.correct) of \(model.exercises.count)")
                 .font(.title2)
                 .foregroundStyle(palette.ink)
-            Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
+            Button {
+                dismiss()
+            } label: {
+                Text("Done")
+                    .font(.system(.title3, design: .rounded).weight(.medium))
+                    .foregroundStyle(palette.accentInk)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(HabloTapStyle())
+            .accessibilityIdentifier("cards.done")
         }
     }
 }
@@ -261,6 +357,7 @@ final class CardsSessionModel: ObservableObject {
     @Published var feedback: Feedback?
     @Published var picked: String?
     @Published var hearing = false
+    @Published var hearingNote = ""
     @Published var began = false
     @Published var topic = ""
     @Published var correct = 0
@@ -381,17 +478,20 @@ final class CardsSessionModel: ObservableObject {
     func listen(store: ProgressStore) {
         guard feedback == nil, !hearing else { return }
         hearing = true
+        hearingNote = ""
         listenTask?.cancel()
         listenTask = Task {
             let ready = await capture.prepare()
             guard ready, !Task.isCancelled else {
                 hearing = false
+                if !Task.isCancelled { hearingNote = "Microphone is off." }
                 return
             }
             do {
                 try capture.start()
             } catch {
                 hearing = false
+                hearingNote = "Microphone is off."
                 return
             }
             var last = ""
@@ -430,6 +530,7 @@ final class CardsSessionModel: ObservableObject {
         picked = nil
         draft = ""
         showChoices = false
+        hearingNote = ""
         if index + 1 >= exercises.count {
             finished = true
             commit(store: store, pack: pack)

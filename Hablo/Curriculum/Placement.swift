@@ -149,6 +149,15 @@ enum PlacementValidator {
     }
 }
 
+enum PlacementQueue {
+    /// The on-device set is ready immediately. A worker set can replace it only before the check has started.
+    static func nextItems(current: [PlacementItem], fetched: [PlacementItem], started: Bool) -> [PlacementItem] {
+        let showing = current.isEmpty ? PlacementBank.items : current
+        guard !started, !fetched.isEmpty else { return showing }
+        return fetched
+    }
+}
+
 enum PlacementBank {
     static let items: [PlacementItem] = [
         item(

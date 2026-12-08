@@ -1,5 +1,33 @@
 import SwiftUI
 
+/// Plain buttons hit-test the label's ink. A shape drawn with `background(_:in:)` is not ink, so a press on the colored control misses. This style uses the full layout bounds.
+struct HabloTapStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.72 : 1)
+    }
+}
+
+extension View {
+    /// Paper behind the screen. It does not take taps, including in the area past the safe area.
+    func habloPaper() -> some View {
+        background {
+            HabloBackdrop()
+        }
+    }
+}
+
+private struct HabloBackdrop: View {
+    @Environment(\.hablo) private var palette
+
+    var body: some View {
+        palette.paper
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
+
 struct HabloCard<Content: View>: View {
     @Environment(\.hablo) private var palette
     private let content: Content
@@ -17,6 +45,7 @@ struct HabloCard<Content: View>: View {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(palette.line, lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 }
 
@@ -132,20 +161,35 @@ struct PaceControl: View {
     var body: some View {
         HStack(spacing: 8) {
             ForEach(PlaybackSpeed.allCases) { speed in
-                Button(speed.title) { pace = speed }
-                    .font(.system(.subheadline, design: .rounded).weight(pace == speed ? .semibold : .regular))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(pace == speed ? palette.accent : palette.card, in: Capsule())
-                    .foregroundStyle(pace == speed ? palette.accentInk : palette.ink)
+                Button {
+                    pace = speed
+                } label: {
+                    Text(speed.title)
+                        .font(.system(.subheadline, design: .rounded).weight(pace == speed ? .semibold : .regular))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(pace == speed ? palette.accent : palette.card, in: Capsule())
+                        .foregroundStyle(pace == speed ? palette.accentInk : palette.ink)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("pace.\(speed.rawValue)")
             }
             if let replaySlow {
-                Button("Slow") { replaySlow() }
-                    .font(.system(.subheadline, design: .rounded))
-                    .foregroundStyle(palette.ink)
+                Button {
+                    replaySlow()
+                } label: {
+                    Text("Slow")
+                        .font(.system(.subheadline, design: .rounded))
+                        .foregroundStyle(palette.ink)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
+                .accessibilityIdentifier("pace.slow")
             }
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -158,15 +202,21 @@ struct AccentKeys: View {
     var body: some View {
         HStack(spacing: 8) {
             ForEach(keys, id: \.self) { key in
-                Button(key) { insert(key) }
-                    .font(.body)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.line))
+                Button {
+                    insert(key)
+                } label: {
+                    Text(key)
+                        .font(.body)
+                        .foregroundStyle(palette.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.line))
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(HabloTapStyle())
             }
         }
-        .foregroundStyle(palette.ink)
     }
 }
 
@@ -179,11 +229,17 @@ struct WordTokens: View {
         FlowLayout(spacing: 6) {
             ForEach(Array(text.split(separator: " ").enumerated()), id: \.offset) { _, part in
                 let token = String(part)
-                Button(token) { onTap(token) }
-                    .buttonStyle(.plain)
-                    .font(HabloFont.spanish(.body))
-                    .foregroundStyle(palette.ink)
-                    .padding(.horizontal, 2)
+                Button {
+                    onTap(token)
+                } label: {
+                    Text(token)
+                        .font(HabloFont.spanish(.body))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 2)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HabloTapStyle())
             }
         }
     }
