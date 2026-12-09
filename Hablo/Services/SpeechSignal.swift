@@ -67,6 +67,20 @@ struct SpeechEndpoint: Equatable {
     var maxDuration: TimeInterval = 8
     var emptyAfter: TimeInterval?
 
+    init(
+        onsetRMS: Float = 0.02,
+        releaseRMS: Float = 0.012,
+        silenceNeeded: TimeInterval = 0.9,
+        maxDuration: TimeInterval = 8,
+        emptyAfter: TimeInterval? = nil
+    ) {
+        self.onsetRMS = onsetRMS
+        self.releaseRMS = releaseRMS
+        self.silenceNeeded = silenceNeeded
+        self.maxDuration = maxDuration
+        self.emptyAfter = emptyAfter
+    }
+
     private(set) var elapsed: TimeInterval = 0
     private(set) var heardSpeech = false
     private var silenceRun: TimeInterval = 0
