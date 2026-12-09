@@ -38,6 +38,11 @@ enum TutorRouter {
         return (fallback, true)
     }
 
+    static func transcribe(wav: Data, prompt: String) async -> String? {
+        guard AppSettings.hasWorker, wav.count > 44 else { return nil }
+        return try? await ProxyTutor.transcribe(wav: wav, prompt: prompt)
+    }
+
     static func audio(for text: String, speed: Float = 1) async -> Data? {
         guard AppSettings.hasWorker else { return nil }
         return try? await ProxyTutor.speech(text: text, speed: SpeechPace.elevenSpeed(speed))
@@ -122,6 +127,23 @@ enum ProxyTutor {
     static func story(context: LearnerContext) async throws -> Story {
         struct Body: Encodable { var context: LearnerContext }
         return try await post(path: "v1/story", body: Body(context: context))
+    }
+
+    static func transcribe(wav: Data, prompt: String) async throws -> String {
+        struct Body: Encodable {
+            var audio: String
+            var mime: String
+            var prompt: String
+            var language: String
+        }
+        struct Reply: Decodable { var text: String }
+        let reply: Reply = try await post(
+            path: "v1/transcribe",
+            body: Body(audio: wav.base64EncodedString(), mime: "audio/wav", prompt: prompt, language: "es")
+        )
+        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw ProxyError() }
+        return text
     }
 
     static func speech(text: String, speed: Float) async throws -> Data {

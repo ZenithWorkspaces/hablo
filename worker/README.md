@@ -15,6 +15,7 @@ Offline mode in the app does not need this worker. Deploy it when you want gener
 | `POST /v1/placement` | A 12-item check, easy to hard. The app grades it and keeps an on-device set if this is rejected. |
 | `POST /v1/story` | Asks the model for a short story with tap questions. |
 | `POST /v1/chat` | One tutor reply, with an optional gentle correction. |
+| `POST /v1/transcribe` | Spanish transcript of one spoken answer. JSON `{ "audio": "<base64 wav>", "prompt": "expected phrase" }`. Uses `gpt-4o-transcribe`, then `whisper-1`. Same `LLM_API_KEY` as chat. |
 | `POST /v1/tts` | ElevenLabs speech for a tutor line. Optional `speed` (0.7 to 1.2) goes in `voice_settings`. Returns `audio/mpeg`. |
 
 Every route requires `Authorization: Bearer <HABLO_ACCESS_TOKEN>`.

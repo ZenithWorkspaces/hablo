@@ -28,6 +28,19 @@ private struct HabloBackdrop: View {
     }
 }
 
+struct MicMeter: View {
+    @Environment(\.hablo) private var palette
+    var level: Float
+    var live: Bool
+
+    var body: some View {
+        Capsule()
+            .fill(live ? palette.accent : palette.line)
+            .frame(width: 8, height: max(8, 8 + CGFloat(min(1, max(0, level))) * 28))
+            .accessibilityLabel(live ? "Microphone live" : "Microphone off")
+    }
+}
+
 struct HabloCard<Content: View>: View {
     @Environment(\.hablo) private var palette
     private let content: Content

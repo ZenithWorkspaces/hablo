@@ -1,4 +1,5 @@
 import { LEVEL_ORDER, canonicalLevel, chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, placementPrompt, storyPrompt } from "./prompts"
+import { FALLBACK_TRANSCRIBE_MODEL, PRIMARY_TRANSCRIBE_MODEL, parseTranscript, transcriptionPrompt } from "./transcribe"
 
 const MAX_BODY = 100_000
 const BANNED = ["vosotros", "vosotras", " vale ", " guay ", " ordenador ", " coger "]
@@ -20,7 +21,7 @@ export default {
       if (request.method !== "POST") return json({ error: "not_found" }, 404)
       const allowed = await authorized(request, env)
       if (!allowed) return json({ error: "unauthorized" }, 401)
-      const raw = await readBody(request)
+      const raw = await readBody(request, url.pathname === "/v1/transcribe" ? 2_000_000 : MAX_BODY)
       if (raw === null) return json({ error: "body_too_large" }, 413)
       let payload: Record<string, unknown>
       try {
@@ -35,6 +36,7 @@ export default {
       if (url.pathname === "/v1/lesson/feedback") return await lessonFeedback(payload, env)
       if (url.pathname === "/v1/lesson/aside") return await lessonAside(payload, env)
       if (url.pathname === "/v1/placement") return await placement(payload, env)
+      if (url.pathname === "/v1/transcribe") return await transcribe(payload, env)
       return json({ error: "not_found" }, 404)
     } catch (error) {
       console.log(JSON.stringify({
@@ -94,6 +96,48 @@ async function lessonPlan(payload: Record<string, unknown>, env: Env): Promise<R
   const plan = dedupeLesson(normalizePlan(parsed))
   if (!validLesson(plan)) return json({ error: "lesson_rejected" }, 502)
   return json(plan)
+}
+
+async function transcribe(payload: Record<string, unknown>, env: Env): Promise<Response> {
+  const audio = typeof payload.audio === "string" ? payload.audio : ""
+  if (!audio || audio.length < 100) return json({ error: "invalid_audio" }, 400)
+  let bytes: Uint8Array
+  try {
+    const binary = atob(audio)
+    bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  } catch {
+    return json({ error: "invalid_audio" }, 400)
+  }
+  const prompt = transcriptionPrompt(payload.prompt)
+  const primary = await transcribeFile(env, bytes, PRIMARY_TRANSCRIBE_MODEL, prompt)
+  const text = primary || await transcribeFile(env, bytes, FALLBACK_TRANSCRIBE_MODEL, prompt)
+  if (!text) return json({ error: "transcript_failed" }, 502)
+  return json({ text })
+}
+
+async function transcribeFile(env: Env, bytes: Uint8Array, model: string, prompt: string): Promise<string> {
+  if (!env.LLM_API_KEY) return ""
+  const base = (env.LLM_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "")
+  const form = new FormData()
+  form.set("file", new Blob([bytes], { type: "audio/wav" }), "answer.wav")
+  form.set("model", model)
+  form.set("language", "es")
+  form.set("prompt", prompt)
+  form.set("response_format", "json")
+  const response = await fetch(`${base}/audio/transcriptions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.LLM_API_KEY}` },
+    body: form,
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (!response.ok) return ""
+  const raw = await response.text()
+  try {
+    return parseTranscript(JSON.parse(raw))
+  } catch {
+    return parseTranscript(raw)
+  }
 }
 
 async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promise<Response> {
@@ -440,11 +484,11 @@ async function authorized(request: Request, env: Env): Promise<boolean> {
   return crypto.subtle.timingSafeEqual(new Uint8Array(left), new Uint8Array(right))
 }
 
-async function readBody(request: Request): Promise<string | null> {
+async function readBody(request: Request, max = MAX_BODY): Promise<string | null> {
   const length = Number(request.headers.get("Content-Length") ?? "0")
-  if (length > MAX_BODY) return null
+  if (length > max) return null
   const text = await request.text()
-  return text.length > MAX_BODY ? null : text
+  return text.length > max ? null : text
 }
 
 function json(body: unknown, status = 200): Response {

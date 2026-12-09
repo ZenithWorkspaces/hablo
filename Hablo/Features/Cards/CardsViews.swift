@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -146,7 +147,7 @@ struct CardsSessionView: View {
             model.load(store: ProgressStore(context: context), pack: pack)
         }
         .onDisappear {
-            model.stopListening()
+            model.shutdown()
             model.commit(store: ProgressStore(context: context), pack: pack)
         }
     }
@@ -210,7 +211,7 @@ struct CardsSessionView: View {
                         Button {
                             model.listen(store: ProgressStore(context: context))
                         } label: {
-                            Text(model.hearing ? "Listening" : "Say it")
+                            Text(model.sayTitle)
                                 .font(.system(.body, design: .rounded))
                                 .foregroundStyle(palette.ink)
                                 .padding(.vertical, 10)
@@ -259,7 +260,7 @@ struct CardsSessionView: View {
                         Button {
                             model.listen(store: ProgressStore(context: context))
                         } label: {
-                            Text(model.hearing ? "Listening" : "Say it")
+                            Text(model.sayTitle)
                                 .font(.system(.body, design: .rounded))
                                 .foregroundStyle(palette.ink)
                                 .padding(.vertical, 10)
@@ -358,6 +359,8 @@ final class CardsSessionModel: ObservableObject {
     @Published var picked: String?
     @Published var hearing = false
     @Published var hearingNote = ""
+    @Published var micLive = false
+    @Published var inputLevel: Float = 0
     @Published var began = false
     @Published var topic = ""
     @Published var correct = 0
@@ -366,6 +369,21 @@ final class CardsSessionModel: ObservableObject {
 
     private let started = Date()
     private let capture = SpeechCapture()
+    private var micBag = Set<AnyCancellable>()
+
+    init() {
+        capture.$isLive.sink { [weak self] live in
+            self?.micLive = live
+        }.store(in: &micBag)
+        capture.$inputLevel.sink { [weak self] level in
+            self?.inputLevel = level
+        }.store(in: &micBag)
+    }
+
+    var sayTitle: String {
+        guard hearing else { return "Say it" }
+        return micLive ? "Listening" : "…"
+    }
     private let speech = SpeechPlayback()
     private var opening: SessionBrief?
     private var loaded = false
@@ -482,41 +500,43 @@ final class CardsSessionModel: ObservableObject {
         listenTask?.cancel()
         listenTask = Task {
             speech.stop()
-            HabloAudioSession.record()
-            try? await Task.sleep(nanoseconds: 350_000_000)
             let ready = await capture.prepare()
             guard ready, !Task.isCancelled else {
                 hearing = false
                 if !Task.isCancelled { hearingNote = "Microphone is off." }
                 return
             }
-            do {
-                let hints = (current?.answers ?? []) + (current?.choices ?? [])
-                try capture.start(hints: hints)
-            } catch {
+            if !capture.isLive {
+                do { try capture.openSession() } catch {
+                    hearing = false
+                    hearingNote = "Microphone is off."
+                    return
+                }
+            }
+            let live = await capture.waitUntilLive()
+            guard live, !Task.isCancelled else {
                 hearing = false
-                hearingNote = "Microphone is off."
+                if !Task.isCancelled { hearingNote = "Microphone is off." }
                 return
             }
-            var last = ""
-            var stable = 0
-            for _ in 0..<16 {
-                if Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                let current = capture.transcript
-                if current == last { stable += 1 } else { last = current; stable = 0 }
-                if stable >= 3, !last.isEmpty { break }
-            }
-            let heard = await capture.finish()
+            micLive = true
+            MicCue.ready()
+            let hints = (current?.answers ?? []) + (current?.choices ?? [])
+            let utterance = await capture.takeTurn(hints: hints, emptyAfter: 6)
             hearing = false
             guard !Task.isCancelled, feedback == nil, let exercise = current else { return }
-            let lines = heard.lines.isEmpty ? [heard.best] : heard.lines
+            var lines = utterance.apple.lines
+            if utterance.hadSpeech, !utterance.wav.isEmpty,
+               let server = await TutorRouter.transcribe(wav: utterance.wav, prompt: hints.joined(separator: ", ")) {
+                lines.insert(server, at: 0)
+            }
+            if lines.isEmpty { lines = [utterance.apple.best] }
             if let match = exercise.choices.first(where: { choice in
                 AnswerCheck.hears(lines, answer: choice) || lines.contains { AnswerCheck.accepts($0, answers: [choice]) }
             }) {
                 choose(match, store: store)
-            } else if !heard.best.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draft = heard.best
+            } else if let best = lines.first, !best.isEmpty {
+                draft = best
                 submit(store: store)
             }
         }
@@ -524,9 +544,14 @@ final class CardsSessionModel: ObservableObject {
 
     func stopListening() {
         listenTask?.cancel()
-        capture.stop()
+        capture.cancelTurn()
         speech.stop()
         hearing = false
+    }
+
+    func shutdown() {
+        stopListening()
+        capture.closeSession()
     }
 
     func advance(store: ProgressStore, pack: VocabPack?) {
