@@ -481,6 +481,9 @@ final class CardsSessionModel: ObservableObject {
         hearingNote = ""
         listenTask?.cancel()
         listenTask = Task {
+            speech.stop()
+            HabloAudioSession.record()
+            try? await Task.sleep(nanoseconds: 350_000_000)
             let ready = await capture.prepare()
             guard ready, !Task.isCancelled else {
                 hearing = false
@@ -488,7 +491,8 @@ final class CardsSessionModel: ObservableObject {
                 return
             }
             do {
-                try capture.start()
+                let hints = (current?.answers ?? []) + (current?.choices ?? [])
+                try capture.start(hints: hints)
             } catch {
                 hearing = false
                 hearingNote = "Microphone is off."
@@ -503,16 +507,16 @@ final class CardsSessionModel: ObservableObject {
                 if current == last { stable += 1 } else { last = current; stable = 0 }
                 if stable >= 3, !last.isEmpty { break }
             }
-            let text = capture.transcript
-            capture.stop()
+            let heard = await capture.finish()
             hearing = false
             guard !Task.isCancelled, feedback == nil, let exercise = current else { return }
-            if let match = exercise.choices.first(where: {
-                AnswerCheck.spokenMatch(transcript: text, choice: $0) || AnswerCheck.accepts(text, answers: [$0])
+            let lines = heard.lines.isEmpty ? [heard.best] : heard.lines
+            if let match = exercise.choices.first(where: { choice in
+                AnswerCheck.hears(lines, answer: choice) || lines.contains { AnswerCheck.accepts($0, answers: [choice]) }
             }) {
                 choose(match, store: store)
-            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draft = text
+            } else if !heard.best.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draft = heard.best
                 submit(store: store)
             }
         }

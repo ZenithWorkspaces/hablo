@@ -71,11 +71,17 @@ enum TutorRouter {
         return (fallback, true)
     }
 
-    static func lessonFeedback(step: LessonStep, transcript: String, attempt: Int, context: LearnerContext) async -> (turn: LessonTurn, usedOffline: Bool) {
+    static func lessonFeedback(step: LessonStep, transcript: String, alternatives: [String] = [], attempt: Int, context: LearnerContext) async -> (turn: LessonTurn, usedOffline: Bool) {
         let fallback = OfflineLesson.feedback(step: step, transcript: transcript, attempt: attempt)
         guard AppSettings.hasWorker else { return (fallback, false) }
         do {
-            let turn = try await ProxyTutor.lessonFeedback(step: step, transcript: transcript, attempt: attempt, context: context)
+            let turn = try await ProxyTutor.lessonFeedback(
+                step: step,
+                transcript: transcript,
+                alternatives: alternatives,
+                attempt: attempt,
+                context: context
+            )
             if LanguageRules.violations(in: turn.say).isEmpty, !turn.say.isEmpty {
                 return (turn, false)
             }
@@ -151,16 +157,17 @@ enum ProxyTutor {
         )
     }
 
-    static func lessonFeedback(step: LessonStep, transcript: String, attempt: Int, context: LearnerContext) async throws -> LessonTurn {
+    static func lessonFeedback(step: LessonStep, transcript: String, alternatives: [String] = [], attempt: Int, context: LearnerContext) async throws -> LessonTurn {
         struct Body: Encodable {
             var step: LessonStep
             var transcript: String
+            var alternatives: [String]
             var attempt: Int
             var context: LearnerContext
         }
         return try await post(
             path: "v1/lesson/feedback",
-            body: Body(step: step, transcript: transcript, attempt: attempt, context: context)
+            body: Body(step: step, transcript: transcript, alternatives: alternatives, attempt: attempt, context: context)
         )
     }
 

@@ -188,10 +188,12 @@ export function lessonFeedbackPrompt(level: unknown): string {
 
 ${levelBlock(level)}
 
-Alex just tried to say a phrase out loud during a tutoring call. You hear a transcript, which can miss accents.
-Reply as his tutor. Mostly English. Name what worked, give the Spanish once if he needs it, then stop. Do not open a new drill and do not repeat one word as the whole reply.
+Alex just tried to say a phrase out loud. transcript and alternatives are speech-to-text, not typed text.
+The recognizer drops accents (tuve and tuvé, esta and está, donde and dónde), may hear one wrong letter, and may add a filler word.
+If any alternative could reasonably be the expected phrase, count it as a match. Do not mark a missing accent or a one-letter slip as wrong.
+Reply as his tutor. Mostly English. On a real miss, say what you heard, then the phrase once. Do not open a new drill.
 advance is false only on the first miss (attempt 0), so he can try once more. Otherwise advance.
-quality is 5 when it matches, 4 when it is close, 2 when he needs the phrase handed back. Use 0 when advance is false.
+quality is 5 when it matches or is only a transcription slip, 4 when it is close, 2 when he needs the phrase handed back. Use 0 when advance is false.
 meaning is the English gloss of the phrase. note is that same gloss, or null.
 speech splits say into English and Spanish pieces. language is "en" or "es".
 Keep the Spanish at his level.

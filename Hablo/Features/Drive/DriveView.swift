@@ -170,6 +170,7 @@ final class DriveSessionModel: ObservableObject {
     private var listenWait: CheckedContinuation<String, Never>?
     private var typeWait: CheckedContinuation<String, Never>?
     private var silence: Task<Void, Never>?
+    private var finishingListen = false
     private var history: [ChatLine] = []
     private var started = Date()
     private var ended = false
@@ -377,7 +378,7 @@ final class DriveSessionModel: ObservableObject {
                 let heard = await nextUtterance()
                 if Task.isCancelled || ended { return }
                 choices = []
-                if AnswerCheck.spokenMatch(transcript: heard, choice: question.answer) {
+                if AnswerCheck.hears([heard], answer: question.answer) {
                     storyCorrect += 1
                     await speak("Sí.")
                 } else if !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -426,6 +427,10 @@ final class DriveSessionModel: ObservableObject {
                 typeWait = wait
             }
         }
+        speech.stop()
+        HabloAudioSession.record()
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        if Task.isCancelled || ended { return "" }
         phase = .listening
         status = "Listening"
         return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
@@ -464,9 +469,14 @@ final class DriveSessionModel: ObservableObject {
 
     private func finishListening() {
         silence?.cancel()
-        let text = capture.transcript
-        capture.stop()
-        resume(text: text, typed: false)
+        guard phase == .listening, !finishingListen else { return }
+        finishingListen = true
+        Task {
+            let heard = await capture.finish()
+            finishingListen = false
+            guard phase == .listening else { return }
+            resume(text: heard.best, typed: false)
+        }
     }
 
     private func resume(text: String, typed: Bool) {

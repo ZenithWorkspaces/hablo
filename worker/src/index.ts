@@ -101,6 +101,7 @@ async function lessonFeedback(payload: Record<string, unknown>, env: Env): Promi
     context: payload.context ?? {},
     step: payload.step ?? {},
     transcript: payload.transcript ?? "",
+    alternatives: Array.isArray(payload.alternatives) ? payload.alternatives : [],
     attempt: payload.attempt ?? 0,
   }), 0.3, 500)
   const parsed = parseJson(content)
