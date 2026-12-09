@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -48,10 +49,15 @@ struct TutorView: View {
 
     private var lessonBody: some View {
         VStack(spacing: 24) {
-            Text(model.status)
-                .font(.system(.largeTitle, design: .rounded).weight(.semibold))
-                .foregroundStyle(palette.ink)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 12) {
+                Text(model.status)
+                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                if model.phase == .listening {
+                    MicMeter(level: model.inputLevel, live: model.micLive)
+                }
+            }
+            .frame(maxWidth: .infinity)
             if !model.topic.isEmpty {
                 Text(model.topic)
                     .font(.system(.title3, design: .rounded))
@@ -75,11 +81,27 @@ struct TutorView: View {
             TutorCaption(bits: model.captionBits, index: model.captionIndex, live: model.captionLive)
 
             if !model.heardLine.isEmpty {
-                Text(model.heardLine)
-                    .font(.system(.body, design: .rounded))
-                    .foregroundStyle(palette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("tutor.heard")
+                HStack(spacing: 12) {
+                    Text(model.heardLine)
+                        .font(.system(.body, design: .rounded))
+                        .foregroundStyle(palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("tutor.heard")
+                    if model.canReplayHeard {
+                        Button {
+                            model.replayHeard()
+                        } label: {
+                            Image(systemName: "play.fill")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(palette.accentInk)
+                                .frame(width: 44, height: 44)
+                                .background(palette.accent, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(HabloTapStyle())
+                        .accessibilityLabel("Play what I heard")
+                    }
+                }
             }
 
             if model.showWords {
@@ -200,16 +222,18 @@ final class LessonSession: ObservableObject {
     @Published var captionIndex = 0
     @Published var captionLive = false
     @Published var heardLine = ""
+    @Published var micLive = false
+    @Published var inputLevel: Float = 0
 
     let handsFree: Bool
     private let speech = SpeechPlayback()
     private let capture = SpeechCapture(localeIdentifier: "es-MX")
+    private var micBag = Set<AnyCancellable>()
     private var loop: Task<Void, Never>?
     private var lastHeard = HeardSpeech.empty
-    private var finishingListen = false
+    private var heardAudio: Data?
     private var listenWait: CheckedContinuation<String, Never>?
     private var typeWait: CheckedContinuation<String, Never>?
-    private var silence: Task<Void, Never>?
     private var started = Date()
     private var ended = false
     private var didRun = false
@@ -223,16 +247,42 @@ final class LessonSession: ObservableObject {
     init(handsFree: Bool) {
         self.handsFree = handsFree
         showWords = !handsFree
+        capture.$isLive.sink { [weak self] live in
+            guard let self else { return }
+            self.micLive = live
+            if self.phase == .listening {
+                self.status = live ? "Your turn" : "…"
+            }
+        }.store(in: &micBag)
+        capture.$inputLevel.sink { [weak self] level in
+            self?.inputLevel = level
+        }.store(in: &micBag)
+        capture.$transcript.sink { [weak self] text in
+            guard let self, self.phase == .listening else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { self.heardLine = trimmed }
+        }.store(in: &micBag)
     }
+
+    var canReplayHeard: Bool { heardAudio?.isEmpty == false }
 
     var buttonTitle: String {
         switch phase {
         case .ready: return "Start"
-        case .listening: return "Listening"
+        case .listening: return micLive ? "Your turn" : "…"
         case .speaking: return "Speaking"
         case .thinking: return "…"
         case .needsTyping: return "Type"
         case .done: return "Done"
+        }
+    }
+
+    func replayHeard() {
+        guard let heardAudio, !heardAudio.isEmpty else { return }
+        Task {
+            capture.tutorSpeaking(true)
+            await speech.speak("", audio: heardAudio)
+            capture.tutorSpeaking(false)
         }
     }
 
@@ -241,7 +291,7 @@ final class LessonSession: ObservableObject {
         case .ready:
             startIfNeeded(store: store)
         case .listening:
-            finishListening()
+            capture.releaseTurn()
         case .speaking:
             speech.stop()
         case .thinking, .needsTyping, .done:
@@ -310,7 +360,6 @@ final class LessonSession: ObservableObject {
         loop?.cancel()
         speech.stop()
         capture.stop()
-        silence?.cancel()
         releaseWaits()
         HabloAudioSession.end()
         phase = .done
@@ -340,7 +389,11 @@ final class LessonSession: ObservableObject {
         let intro = opening ?? SessionOpener.tutor(states: store.patternStates(), context: context)
         await speak(say: intro.say, speech: intro.speech)
         let allowed = await micReady
-        if !allowed { capture.markUnavailable() }
+        if allowed {
+            try? capture.openSession()
+        } else {
+            capture.markUnavailable()
+        }
         if Task.isCancelled || ended { return }
         var scores: [Int] = []
         var checkCorrect = 0
@@ -464,6 +517,8 @@ final class LessonSession: ObservableObject {
     }
 
     private func speak(say: String, speech bits: [SpeechBit]) async {
+        capture.tutorSpeaking(true)
+        defer { capture.tutorSpeaking(false) }
         let pieces = bits.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let shown = pieces.isEmpty ? [SpeechBit(text: say, language: Self.voiceLanguage(say))] : pieces
         captionBits = shown.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -516,64 +571,41 @@ final class LessonSession: ObservableObject {
             }
         }
         speech.stop()
-        HabloAudioSession.record()
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        if Task.isCancelled || ended { return "" }
+        if capture.isLive == false {
+            try? capture.openSession()
+        }
+        let live = await capture.waitUntilLive()
+        if Task.isCancelled || ended || !live {
+            guard !Task.isCancelled, !ended, emptyAfter == nil else { return "" }
+            phase = .needsTyping
+            status = "Type it"
+            return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
+                typeWait = wait
+            }
+        }
+        micLive = true
         phase = .listening
         status = "Your turn"
-        return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
-            listenWait = wait
-            do {
-                try capture.start(hints: hints)
-                armSilence(emptyAfter: emptyAfter)
-            } catch {
-                capture.markUnavailable()
-                resume(text: "")
-            }
+        MicCue.ready()
+        let utterance = await capture.takeTurn(hints: hints, emptyAfter: emptyAfter)
+        if phase == .listening {
+            phase = .thinking
+            status = "One moment"
         }
-    }
-
-    private func armSilence(emptyAfter: TimeInterval?) {
-        silence?.cancel()
-        silence = Task {
-            var last = ""
-            var stable = 0
-            var ticks = 0
-            let emptyLimit = emptyAfter.map { max(1, Int($0 / 0.4)) }
-            while !Task.isCancelled && phase == .listening {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                ticks += 1
-                let current = capture.transcript
-                if current == last { stable += 1 } else { last = current; stable = 0 }
-                if stable >= 4, ticks >= 4, !last.isEmpty {
-                    finishListening()
-                    return
-                }
-                if let emptyLimit, ticks >= emptyLimit, last.isEmpty {
-                    finishListening()
-                    return
-                }
-            }
+        var lines = utterance.apple.lines
+        if utterance.hadSpeech, !utterance.wav.isEmpty,
+           let server = await TutorRouter.transcribe(wav: utterance.wav, prompt: hints.joined(separator: ", ")) {
+            lines.insert(server, at: 0)
         }
-    }
-
-    private func finishListening() {
-        silence?.cancel()
-        guard phase == .listening, !finishingListen else { return }
-        finishingListen = true
-        Task {
-            let heard = await capture.finish()
-            finishingListen = false
-            guard phase == .listening else { return }
-            lastHeard = heard
-            resume(text: heard.best)
-        }
+        let best = lines.first ?? utterance.apple.best
+        lastHeard = HeardSpeech(best: best, alternatives: Array(lines.dropFirst()) + utterance.apple.alternatives)
+        heardAudio = utterance.hadSpeech ? utterance.wav : nil
+        return best
     }
 
     private func interruptWait() {
         speech.stop()
-        capture.stop()
-        silence?.cancel()
+        capture.cancelTurn()
         if listenWait != nil || typeWait != nil {
             resume(text: "")
         }

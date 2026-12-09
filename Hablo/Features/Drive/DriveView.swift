@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 
@@ -8,10 +9,15 @@ struct DriveView: View {
 
     var body: some View {
         VStack(spacing: 28) {
-            Text(model.status)
-                .font(.largeTitle.weight(.semibold))
-                .foregroundStyle(palette.ink)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 12) {
+                Text(model.status)
+                    .font(.largeTitle.weight(.semibold))
+                    .foregroundStyle(palette.ink)
+                if model.phase == .listening {
+                    MicMeter(level: model.inputLevel, live: model.micLive)
+                }
+            }
+            .frame(maxWidth: .infinity)
             if !model.topic.isEmpty {
                 Text(model.topic)
                     .font(.title3)
@@ -163,14 +169,15 @@ final class DriveSessionModel: ObservableObject {
     @Published var choices: [String] = []
     @Published var offlineNote = false
     @Published var pace: PlaybackSpeed = .slow
+    @Published var micLive = false
+    @Published var inputLevel: Float = 0
 
     private let speech = SpeechPlayback()
     private let capture = SpeechCapture()
+    private var micBag = Set<AnyCancellable>()
     private var loop: Task<Void, Never>?
     private var listenWait: CheckedContinuation<String, Never>?
     private var typeWait: CheckedContinuation<String, Never>?
-    private var silence: Task<Void, Never>?
-    private var finishingListen = false
     private var history: [ChatLine] = []
     private var started = Date()
     private var ended = false
@@ -185,10 +192,23 @@ final class DriveSessionModel: ObservableObject {
     private var replay = false
     private var oncePace: Float?
 
+    init() {
+        capture.$isLive.sink { [weak self] live in
+            guard let self else { return }
+            self.micLive = live
+            if self.phase == .listening {
+                self.status = live ? "Listening" : "…"
+            }
+        }.store(in: &micBag)
+        capture.$inputLevel.sink { [weak self] level in
+            self?.inputLevel = level
+        }.store(in: &micBag)
+    }
+
     var buttonTitle: String {
         switch phase {
         case .ready: return "Start"
-        case .listening: return "Listening"
+        case .listening: return micLive ? "Listening" : "…"
         case .speaking: return "Speaking"
         case .thinking: return "…"
         case .needsTyping: return "Type"
@@ -239,7 +259,7 @@ final class DriveSessionModel: ObservableObject {
         case .ready:
             begin { await self.runConversation(store: store, followUp: nil) }
         case .listening:
-            finishListening()
+            capture.releaseTurn()
         case .speaking:
             speech.stop()
         case .thinking, .needsTyping:
@@ -265,7 +285,7 @@ final class DriveSessionModel: ObservableObject {
     func choose(_ choice: String) {
         choices = []
         resume(text: choice, typed: true)
-        finishListening()
+        capture.cancelTurn()
     }
 
     func end(store: ProgressStore) {
@@ -274,7 +294,6 @@ final class DriveSessionModel: ObservableObject {
         loop?.cancel()
         speech.stop()
         capture.stop()
-        silence?.cancel()
         releaseWaits(with: "")
         if let story = activeStory, storyAsked > 0 {
             store.recordStory(story, mode: "drive", correct: storyCorrect, total: storyAsked)
@@ -322,7 +341,11 @@ final class DriveSessionModel: ObservableObject {
             }
         }
         let allowed = await micReady
-        if !allowed { capture.markUnavailable() }
+        if allowed {
+            try? capture.openSession()
+        } else {
+            capture.markUnavailable()
+        }
         if Task.isCancelled { return }
         while !Task.isCancelled && !ended {
             let heard = await nextUtterance()
@@ -358,7 +381,11 @@ final class DriveSessionModel: ObservableObject {
         didSpeak = true
         await speech.speak(pieces: brief.speech)
         let allowed = await micReady
-        if !allowed { capture.markUnavailable() }
+        if allowed {
+            try? capture.openSession()
+        } else {
+            capture.markUnavailable()
+        }
         if Task.isCancelled || ended { return }
         activeStory = result.story
         offlineNote = result.usedOffline
@@ -375,7 +402,7 @@ final class DriveSessionModel: ObservableObject {
                     choices = question.choices
                 }
                 await speak(question.prompt)
-                let heard = await nextUtterance()
+                let heard = await nextUtterance(hint: question.answer)
                 if Task.isCancelled || ended { return }
                 choices = []
                 if AnswerCheck.hears([heard], answer: question.answer) {
@@ -395,6 +422,8 @@ final class DriveSessionModel: ObservableObject {
     }
 
     private func speak(_ text: String, audio: Data? = nil) async {
+        capture.tutorSpeaking(true)
+        defer { capture.tutorSpeaking(false) }
         var clip = audio
         repeat {
             let desired = oncePace ?? pace.multiplier
@@ -419,7 +448,7 @@ final class DriveSessionModel: ObservableObject {
         } while !ended && !Task.isCancelled
     }
 
-    private func nextUtterance() async -> String {
+    private func nextUtterance(hint: String = "") async -> String {
         if !capture.isAvailable {
             phase = .needsTyping
             status = "Type a reply"
@@ -428,55 +457,30 @@ final class DriveSessionModel: ObservableObject {
             }
         }
         speech.stop()
-        HabloAudioSession.record()
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        if Task.isCancelled || ended { return "" }
+        let live = await capture.waitUntilLive()
+        if Task.isCancelled || ended || !live {
+            guard !Task.isCancelled, !ended else { return "" }
+            phase = .needsTyping
+            status = "Type a reply"
+            return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
+                typeWait = wait
+            }
+        }
+        micLive = true
         phase = .listening
         status = "Listening"
-        return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
-            listenWait = wait
-            do {
-                try capture.start()
-                armSilence()
-            } catch {
-                capture.markUnavailable()
-                resume(text: "", typed: false)
-            }
+        MicCue.ready()
+        let hints = hint.isEmpty ? ["español"] : [hint]
+        let utterance = await capture.takeTurn(hints: hints, emptyAfter: nil)
+        if phase == .listening {
+            phase = .thinking
+            status = "One moment"
         }
-    }
-
-    private func armSilence() {
-        silence?.cancel()
-        silence = Task {
-            var last = ""
-            var stable = 0
-            while !Task.isCancelled && phase == .listening {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                let current = capture.transcript
-                if current == last {
-                    stable += 1
-                } else {
-                    last = current
-                    stable = 0
-                }
-                if stable >= 3, !last.isEmpty {
-                    finishListening()
-                    return
-                }
-            }
+        if !utterance.hadSpeech { return "" }
+        if let server = await TutorRouter.transcribe(wav: utterance.wav, prompt: hints.joined(separator: ", ")) {
+            return server
         }
-    }
-
-    private func finishListening() {
-        silence?.cancel()
-        guard phase == .listening, !finishingListen else { return }
-        finishingListen = true
-        Task {
-            let heard = await capture.finish()
-            finishingListen = false
-            guard phase == .listening else { return }
-            resume(text: heard.best, typed: false)
-        }
+        return utterance.apple.best
     }
 
     private func resume(text: String, typed: Bool) {
