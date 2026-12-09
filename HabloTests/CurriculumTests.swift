@@ -93,5 +93,20 @@ final class CurriculumTests: XCTestCase {
     func testSpokenAnswerMatch() {
         XCTAssertTrue(AnswerCheck.spokenMatch(transcript: "el viernes creo", choice: "El viernes"))
         XCTAssertFalse(AnswerCheck.spokenMatch(transcript: "un café", choice: "El viernes"))
+        XCTAssertTrue(AnswerCheck.hears(["tuve"], answer: "tuve"))
+        XCTAssertTrue(AnswerCheck.hears(["Tuve"], answer: "tuve"))
+        XCTAssertTrue(AnswerCheck.hears(["túve"], answer: "tuve"))
+        XCTAssertTrue(AnswerCheck.hears(["tube"], answer: "tuve"))
+        XCTAssertTrue(AnswerCheck.hears(["tengo"], answer: "tengo"))
+        XCTAssertTrue(AnswerCheck.hears(["esta"], answer: "está"))
+        XCTAssertTrue(AnswerCheck.hears(["donde"], answer: "¿Dónde?"))
+        XCTAssertTrue(AnswerCheck.hears(["uh tuve"], answer: "tuve"))
+        XCTAssertTrue(AnswerCheck.hears(["too bay", "tuve"], answer: "tuve"))
+        XCTAssertFalse(AnswerCheck.hears(["estuve"], answer: "tuve"))
+        XCTAssertFalse(AnswerCheck.hears([""], answer: "tuve"))
+        XCTAssertFalse(AnswerCheck.hears(["hola"], answer: "tuve"))
+        XCTAssertEqual(AnswerCheck.editDistance("tuve", "tube"), 1)
+        XCTAssertEqual(AnswerCheck.normalize("está"), "esta")
+        XCTAssertEqual(AnswerCheck.normalize("¿Dónde?"), "donde")
     }
 }

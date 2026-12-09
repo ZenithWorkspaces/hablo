@@ -74,6 +74,14 @@ struct TutorView: View {
 
             TutorCaption(bits: model.captionBits, index: model.captionIndex, live: model.captionLive)
 
+            if !model.heardLine.isEmpty {
+                Text(model.heardLine)
+                    .font(.system(.body, design: .rounded))
+                    .foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("tutor.heard")
+            }
+
             if model.showWords {
                 if !model.promptSpanish.isEmpty {
                     Text(model.promptSpanish)
@@ -191,11 +199,14 @@ final class LessonSession: ObservableObject {
     @Published var captionBits: [SpeechBit] = []
     @Published var captionIndex = 0
     @Published var captionLive = false
+    @Published var heardLine = ""
 
     let handsFree: Bool
     private let speech = SpeechPlayback()
-    private let capture = SpeechCapture(localeIdentifier: "en-US")
+    private let capture = SpeechCapture(localeIdentifier: "es-MX")
     private var loop: Task<Void, Never>?
+    private var lastHeard = HeardSpeech.empty
+    private var finishingListen = false
     private var listenWait: CheckedContinuation<String, Never>?
     private var typeWait: CheckedContinuation<String, Never>?
     private var silence: Task<Void, Never>?
@@ -306,6 +317,7 @@ final class LessonSession: ObservableObject {
         status = "Done"
         captionLive = false
         captionBits = []
+        heardLine = ""
     }
 
     private func begin(_ work: @escaping () async -> Void) {
@@ -337,15 +349,22 @@ final class LessonSession: ObservableObject {
         for step in steps {
             if Task.isCancelled || ended { return }
             var attempt = 0
+            heardLine = ""
             while !Task.isCancelled && !ended {
                 show(step)
                 await speak(say: step.say, speech: step.speech)
                 if Task.isCancelled || ended { return }
                 if consumeControl() { continue }
-                let heard = await nextUtterance(emptyAfter: step.listens ? nil : 2.8)
+                let heard = await nextUtterance(emptyAfter: step.listens ? nil : 2.8, hints: hints(for: step))
                 if Task.isCancelled || ended { return }
                 if consumeControl() { continue }
                 let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lines = lastHeard.lines.isEmpty ? [trimmed] : lastHeard.lines
+                if trimmed.isEmpty {
+                    heardLine = step.listens ? "I didn't catch that." : ""
+                } else {
+                    heardLine = "I heard: \(trimmed)"
+                }
                 if let aside = LessonAside.detect(trimmed, expect: step.expect) {
                     if aside == .slower {
                         setPace(pace.slower)
@@ -370,11 +389,31 @@ final class LessonSession: ObservableObject {
                     break
                 }
                 if !step.listens { break }
+                if let match = lines.first(where: { AnswerCheck.hears([$0], answer: step.expect) }) {
+                    heardLine = "I heard: \(match)"
+                    let turn = OfflineLesson.feedback(step: step, transcript: match, attempt: 0)
+                    show(turn, fallback: step)
+                    await speak(say: turn.say, speech: turn.speech)
+                    if turn.quality > 0 { scores.append(turn.quality) }
+                    if step.isCheck {
+                        checkTotal += 1
+                        if turn.quality >= 4 { checkCorrect += 1 }
+                    }
+                    break
+                }
+                if attempt == 0 {
+                    let turn = OfflineLesson.retry(step: step, heard: trimmed)
+                    show(turn, fallback: step)
+                    await speak(say: turn.say, speech: turn.speech)
+                    attempt += 1
+                    continue
+                }
                 phase = .thinking
                 status = "One moment"
                 let result = await TutorRouter.lessonFeedback(
                     step: step,
                     transcript: trimmed,
+                    alternatives: lines,
                     attempt: attempt,
                     context: store.learnerContext()
                 )
@@ -463,7 +502,11 @@ final class LessonSession: ObservableObject {
         return again
     }
 
-    private func nextUtterance(emptyAfter: TimeInterval?) async -> String {
+    private func hints(for step: LessonStep) -> [String] {
+        [step.expect, step.phrase, "qué significa", "más despacio", "otra vez", "cómo se dice"]
+    }
+
+    private func nextUtterance(emptyAfter: TimeInterval?, hints: [String]) async -> String {
         if !capture.isAvailable {
             guard emptyAfter == nil else { return "" }
             phase = .needsTyping
@@ -472,12 +515,16 @@ final class LessonSession: ObservableObject {
                 typeWait = wait
             }
         }
+        speech.stop()
+        HabloAudioSession.record()
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        if Task.isCancelled || ended { return "" }
         phase = .listening
         status = "Your turn"
         return await withCheckedContinuation { (wait: CheckedContinuation<String, Never>) in
             listenWait = wait
             do {
-                try capture.start()
+                try capture.start(hints: hints)
                 armSilence(emptyAfter: emptyAfter)
             } catch {
                 capture.markUnavailable()
@@ -498,7 +545,7 @@ final class LessonSession: ObservableObject {
                 ticks += 1
                 let current = capture.transcript
                 if current == last { stable += 1 } else { last = current; stable = 0 }
-                if stable >= 3, !last.isEmpty {
+                if stable >= 4, ticks >= 4, !last.isEmpty {
                     finishListening()
                     return
                 }
@@ -512,9 +559,15 @@ final class LessonSession: ObservableObject {
 
     private func finishListening() {
         silence?.cancel()
-        let text = capture.transcript
-        capture.stop()
-        resume(text: text)
+        guard phase == .listening, !finishingListen else { return }
+        finishingListen = true
+        Task {
+            let heard = await capture.finish()
+            finishingListen = false
+            guard phase == .listening else { return }
+            lastHeard = heard
+            resume(text: heard.best)
+        }
     }
 
     private func interruptWait() {

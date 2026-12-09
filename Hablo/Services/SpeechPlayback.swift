@@ -256,6 +256,18 @@ enum HabloAudioSession {
         try? session.setActive(true)
     }
 
+    /// Same route as a conversation, without ducking, so the mic is open after the tutor stops talking.
+    static func record() {
+        let session = AVAudioSession.sharedInstance()
+        let handsFree = AVAudioSession.CategoryOptions(rawValue: 1 << 2)
+        try? session.setCategory(
+            .playAndRecord,
+            mode: .spokenAudio,
+            options: [handsFree, .defaultToSpeaker]
+        )
+        try? session.setActive(true)
+    }
+
     static func end() {
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }

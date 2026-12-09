@@ -10,7 +10,7 @@ Offline mode in the app does not need this worker. Deploy it when you want gener
 | --- | --- |
 | `GET /health` | Checks the access token. Reports whether the model key and ElevenLabs voice are set. |
 | `POST /v1/lesson/plan` | A spoken lesson of about 10 to 12 turns. Each turn has `say`, `expect`, `phrase`, `meaning`, and `speech`. Repeated phrases are dropped unless the turn is a review. |
-| `POST /v1/lesson/feedback` | Tutor reply after one spoken try. Same turn shape as before, plus `meaning` and `speech`. |
+| `POST /v1/lesson/feedback` | Tutor reply after a spoken try. `transcript` and `alternatives` are speech-to-text; a missing accent or a one-letter slip still counts. |
 | `POST /v1/lesson/aside` | Answer an interruption, then the app resumes the current step. |
 | `POST /v1/placement` | A 12-item check, easy to hard. The app grades it and keeps an on-device set if this is rejected. |
 | `POST /v1/story` | Asks the model for a short story with tap questions. |

@@ -488,15 +488,21 @@ enum OfflineLesson {
                 ]
             )
         }
+        return retry(step: step, heard: heard)
+    }
+
+    static func retry(step: LessonStep, heard: String) -> LessonTurn {
+        let gloss = step.meaning.isEmpty ? step.expect : step.meaning
+        let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notice = trimmed.isEmpty ? "I didn't catch that." : "I heard \(trimmed)."
         return LessonTurn(
-            say: "Once more, slowly. \(step.expect).",
+            say: "\(notice) Once more.",
             advance: false,
             quality: 0,
             note: gloss,
             meaning: gloss,
             speech: [
-                SpeechBit(text: "Once more, slowly.", language: "en"),
-                SpeechBit(text: step.expect, language: "es")
+                SpeechBit(text: "\(notice) Once more.", language: "en")
             ]
         )
     }
