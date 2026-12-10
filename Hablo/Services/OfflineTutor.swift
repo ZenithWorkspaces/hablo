@@ -1,8 +1,16 @@
 import Foundation
 
 enum OfflineTutor {
-    static func reply(history: [ChatLine], userText: String, context: LearnerContext) -> TutorTurn {
+    static func reply(history: [ChatLine], userText: String, context: LearnerContext, help: TutorHelp? = nil) -> TutorTurn {
+        if let help {
+            return HelpLadder.reply(step: help.step, lastSay: help.lastSay, chunk: help.chunk)
+        }
         let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let command = HelpCommandDetector.detect(trimmed) {
+            let last = history.last(where: { $0.role == "tutor" })?.text ?? ""
+            let step = command == .slower || command == .again ? 1 : 2
+            return HelpLadder.reply(step: step, lastSay: last)
+        }
         if trimmed.isEmpty {
             return TutorTurn(say: greeting(context), correction: nil, practicedPatternIDs: [])
         }

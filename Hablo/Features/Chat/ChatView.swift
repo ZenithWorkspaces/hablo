@@ -101,6 +101,8 @@ final class ChatSessionModel: ObservableObject {
     private let speech = SpeechPlayback()
     private var prepared = false
     private var finished = false
+    private var helpStep = 0
+    private var chunkIndex = 0
 
     func prepare(store: ProgressStore) {
         guard !prepared else { return }
@@ -131,13 +133,42 @@ final class ChatSessionModel: ObservableObject {
         defer { sending = false }
         messages.append(ChatLine(role: "user", text: text))
         let prior = Array(messages.dropLast())
-        let outcome = await TutorRouter.reply(history: prior, userText: text, context: store.learnerContext())
+        let command = HelpCommandDetector.detect(text)
+        if command == .slower || command == .again {
+            if helpStep == 0 { helpStep = 1 }
+        } else if command == .english {
+            if helpStep < 3 {
+                helpStep = 3
+            } else if helpStep < 4 {
+                helpStep = 4
+            } else {
+                chunkIndex += 1
+            }
+        } else if command == .meaning {
+            if helpStep < 4 {
+                helpStep += 1
+            } else {
+                chunkIndex += 1
+            }
+        } else {
+            helpStep = 0
+            chunkIndex = 0
+        }
+        let last = prior.last(where: { $0.role == "tutor" })?.text ?? ""
+        let help = command.map { TutorHelp(kind: $0.rawValue, step: helpStep, lastSay: last, chunk: chunkIndex) }
+        let outcome = await TutorRouter.reply(history: prior, userText: text, context: store.learnerContext(), help: help)
         if var last = messages.last, last.role == "user" {
             last.correction = outcome.turn.correction
             messages[messages.count - 1] = last
         }
         messages.append(ChatLine(role: "tutor", text: outcome.turn.say))
         if outcome.usedOffline { offlineNote = true }
+        if command != nil {
+            let desired = AppSettings.playbackSpeed(for: LearnerLevel.resolve(store.learnerContext().level)).multiplier
+            speech.pace = outcome.turn.pace == "slow" || command == .slower || command == .again ? 0.6 : desired
+            await speech.speak(outcome.turn.say)
+            speech.pace = desired
+        }
     }
 
     func finish(store: ProgressStore) {

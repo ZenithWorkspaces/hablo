@@ -139,6 +139,35 @@ struct TutorTurn: Codable, Equatable {
     var say: String
     var correction: String?
     var practicedPatternIDs: [String]
+    /// "slow" asks the phone to speak this turn more slowly.
+    var pace: String?
+
+    init(say: String, correction: String?, practicedPatternIDs: [String], pace: String? = nil) {
+        self.say = say
+        self.correction = correction
+        self.practicedPatternIDs = practicedPatternIDs
+        self.pace = pace
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case say, correction, practicedPatternIDs, pace
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        say = try container.decode(String.self, forKey: .say)
+        correction = try container.decodeIfPresent(String.self, forKey: .correction)
+        practicedPatternIDs = try container.decodeIfPresent([String].self, forKey: .practicedPatternIDs) ?? []
+        pace = try container.decodeIfPresent(String.self, forKey: .pace)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(say, forKey: .say)
+        try container.encodeIfPresent(correction, forKey: .correction)
+        try container.encode(practicedPatternIDs, forKey: .practicedPatternIDs)
+        try container.encodeIfPresent(pace, forKey: .pace)
+    }
 }
 
 @Model

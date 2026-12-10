@@ -1,4 +1,5 @@
 import { LEVEL_ORDER, canonicalLevel, chatPrompt, lessonAsidePrompt, lessonFeedbackPrompt, lessonPlanPrompt, placementPrompt, storyPrompt } from "./prompts"
+import { detectHelp, inferHelpStep, lastTutorLine, parseHelp, stepForKind } from "./help"
 import { FALLBACK_TRANSCRIBE_MODEL, PRIMARY_TRANSCRIBE_MODEL, parseTranscript, transcriptionPrompt } from "./transcribe"
 
 const MAX_BODY = 100_000
@@ -64,19 +65,34 @@ async function story(payload: Record<string, unknown>, env: Env): Promise<Respon
 }
 
 async function chat(payload: Record<string, unknown>, env: Env): Promise<Response> {
+  const userText = typeof payload.userText === "string" ? payload.userText : ""
+  const messages = payload.messages ?? []
+  const explicit = parseHelp(payload.help)
+  const detected = detectHelp(userText)
+  const help = explicit ?? (detected
+    ? {
+      kind: detected,
+      step: stepForKind(detected, inferHelpStep(messages, detected)),
+      lastSay: lastTutorLine(messages),
+      chunk: 0,
+    }
+    : null)
   const content = await complete(env, chatPrompt(levelOf(payload)), JSON.stringify({
     context: payload.context ?? {},
-    messages: payload.messages ?? [],
-    userText: payload.userText ?? "",
+    messages,
+    userText,
+    help,
   }), 0.4, 500)
   const parsed = parseJson(content)
   if (!parsed || typeof parsed.say !== "string" || banned(parsed.say)) {
     return json({ error: "chat_rejected" }, 502)
   }
+  const pace = parsed.pace === "slow" || help?.step === 1 ? "slow" : null
   return json({
     say: parsed.say,
     correction: typeof parsed.correction === "string" ? parsed.correction : null,
     practicedPatternIDs: Array.isArray(parsed.practicedPatternIDs) ? parsed.practicedPatternIDs : [],
+    pace,
   })
 }
 
