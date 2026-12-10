@@ -27,7 +27,7 @@ enum SessionOpener {
 
     static func listen(_ story: Story) -> SessionBrief {
         let help = "Say no entiendo or English any time and I'll help."
-        SessionBrief(
+        return SessionBrief(
             topic: story.title,
             say: "\(story.title). \(story.summary) \(help)",
             speech: [
