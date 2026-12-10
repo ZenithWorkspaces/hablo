@@ -6,10 +6,10 @@ struct TutorOutcome {
 }
 
 enum TutorRouter {
-    static func reply(history: [ChatLine], userText: String, context: LearnerContext) async -> TutorOutcome {
+    static func reply(history: [ChatLine], userText: String, context: LearnerContext, help: TutorHelp? = nil) async -> TutorOutcome {
         if AppSettings.hasWorker {
             do {
-                let turn = try await ProxyTutor.reply(history: history, userText: userText, context: context)
+                let turn = try await ProxyTutor.reply(history: history, userText: userText, context: context, help: help)
                 if LanguageRules.violations(in: turn.say).isEmpty {
                     return TutorOutcome(turn: turn, usedOffline: false)
                 }
@@ -18,7 +18,7 @@ enum TutorRouter {
             }
         }
         return TutorOutcome(
-            turn: OfflineTutor.reply(history: history, userText: userText, context: context),
+            turn: OfflineTutor.reply(history: history, userText: userText, context: context, help: help),
             usedOffline: AppSettings.hasWorker
         )
     }
@@ -114,13 +114,17 @@ enum TutorRouter {
 enum ProxyTutor {
     struct ProxyError: Error {}
 
-    static func reply(history: [ChatLine], userText: String, context: LearnerContext) async throws -> TutorTurn {
+    static func reply(history: [ChatLine], userText: String, context: LearnerContext, help: TutorHelp? = nil) async throws -> TutorTurn {
         struct Body: Encodable {
             var context: LearnerContext
             var messages: [ChatLine]
             var userText: String
+            var help: TutorHelp?
         }
-        let turn: TutorTurn = try await post(path: "v1/chat", body: Body(context: context, messages: history, userText: userText))
+        let turn: TutorTurn = try await post(
+            path: "v1/chat",
+            body: Body(context: context, messages: history, userText: userText, help: help)
+        )
         return turn
     }
 

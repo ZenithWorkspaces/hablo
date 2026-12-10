@@ -26,23 +26,25 @@ enum SessionOpener {
     }
 
     static func listen(_ story: Story) -> SessionBrief {
+        let help = "Say no entiendo or English any time and I'll help."
         SessionBrief(
             topic: story.title,
-            say: "\(story.title). \(story.summary)",
+            say: "\(story.title). \(story.summary) \(help)",
             speech: [
                 SpeechBit(text: story.title + ".", language: "es"),
-                SpeechBit(text: story.summary, language: "en")
+                SpeechBit(text: story.summary + " " + help, language: "en")
             ]
         )
     }
 
     static func talk(_ context: LearnerContext) -> SessionBrief {
         let prompt = OfflineTutor.followUp(context)
+        let help = "Say no entiendo or English any time and I'll help."
         return SessionBrief(
             topic: context.focusTopic,
-            say: "Today we'll talk about \(context.focusTopic). \(prompt)",
+            say: "Today we'll talk about \(context.focusTopic). \(help) \(prompt)",
             speech: [
-                SpeechBit(text: "Today we'll talk about \(context.focusTopic).", language: "en"),
+                SpeechBit(text: "Today we'll talk about \(context.focusTopic). \(help)", language: "en"),
                 SpeechBit(text: prompt, language: "es")
             ]
         )

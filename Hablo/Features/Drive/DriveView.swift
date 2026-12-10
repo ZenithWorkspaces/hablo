@@ -191,6 +191,9 @@ final class DriveSessionModel: ObservableObject {
     private var paceTouched = false
     private var replay = false
     private var oncePace: Float?
+    private var helpStep = 0
+    private var chunkIndex = 0
+    private var lastTutorSay = ""
 
     init() {
         capture.$isLive.sink { [weak self] live in
@@ -320,6 +323,7 @@ final class DriveSessionModel: ObservableObject {
         HabloAudioSession.conversation()
         async let micReady = capture.prepare()
         if let followUp {
+            lastTutorSay = followUp
             await speak(followUp)
         } else {
             let brief = opening ?? SessionOpener.talk(store.learnerContext())
@@ -327,6 +331,7 @@ final class DriveSessionModel: ObservableObject {
             phase = .speaking
             status = "Speaking"
             caption = brief.say
+            lastTutorSay = brief.say
             didSpeak = true
             let rendered = SpeechPace.elevenSpeed(pace.multiplier)
             speech.renderedPace = rendered
@@ -348,16 +353,45 @@ final class DriveSessionModel: ObservableObject {
         }
         if Task.isCancelled { return }
         while !Task.isCancelled && !ended {
-            let heard = await nextUtterance()
+            let heard = await nextUtterance(emptyAfter: 7)
             if Task.isCancelled || ended { return }
-            if heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
-            history.append(ChatLine(role: "user", text: heard))
+            let trimmed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+            let command = HelpCommandDetector.detect(trimmed)
+            if trimmed.isEmpty || command != nil {
+                advanceHelp(command)
+                if command == .slower || command == .again || helpStep == 1 {
+                    oncePace = 0.6
+                }
+                if helpStep == 1 {
+                    let turn = HelpLadder.reply(step: 1, lastSay: lastTutorSay)
+                    await speak(turn.say)
+                    continue
+                }
+                let help = TutorHelp(kind: command?.rawValue ?? "silence", step: helpStep, lastSay: lastTutorSay, chunk: chunkIndex)
+                let outcome = await TutorRouter.reply(
+                    history: history,
+                    userText: trimmed.isEmpty ? "…" : trimmed,
+                    context: store.learnerContext(),
+                    help: help
+                )
+                offlineNote = outcome.usedOffline || offlineNote
+                if outcome.turn.pace == "slow" { oncePace = 0.6 }
+                history.append(ChatLine(role: "user", text: trimmed.isEmpty ? "…" : trimmed))
+                history.append(ChatLine(role: "tutor", text: outcome.turn.say, correction: outcome.turn.correction))
+                await speak(outcome.turn.say)
+                continue
+            }
+            helpStep = 0
+            chunkIndex = 0
+            history.append(ChatLine(role: "user", text: trimmed))
             phase = .thinking
             status = "One moment"
             let prior = Array(history.dropLast())
-            let outcome = await TutorRouter.reply(history: prior, userText: heard, context: store.learnerContext())
+            let outcome = await TutorRouter.reply(history: prior, userText: trimmed, context: store.learnerContext())
             offlineNote = outcome.usedOffline || offlineNote
             history.append(ChatLine(role: "tutor", text: outcome.turn.say, correction: outcome.turn.correction))
+            lastTutorSay = outcome.turn.say
+            if outcome.turn.pace == "slow" { oncePace = 0.6 }
             await speak(outcome.turn.say)
         }
     }
@@ -402,10 +436,14 @@ final class DriveSessionModel: ObservableObject {
                     choices = question.choices
                 }
                 await speak(question.prompt)
-                let heard = await nextUtterance(hint: question.answer)
+                let heard = await nextUtterance(hint: question.answer, emptyAfter: 7)
                 if Task.isCancelled || ended { return }
                 choices = []
-                if AnswerCheck.hears([heard], answer: question.answer) {
+                let stuck = heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || HelpCommandDetector.detect(heard) != nil
+                if stuck {
+                    oncePace = 0.6
+                    await speak("Di: \(question.answer).")
+                } else if AnswerCheck.hears([heard], answer: question.answer) {
                     storyCorrect += 1
                     await speak("Sí.")
                 } else if !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -448,7 +486,28 @@ final class DriveSessionModel: ObservableObject {
         } while !ended && !Task.isCancelled
     }
 
-    private func nextUtterance(hint: String = "") async -> String {
+    private func advanceHelp(_ command: HelpCommand?) {
+        switch command {
+        case .slower, .again:
+            if helpStep == 0 { helpStep = 1 }
+        case .english:
+            if helpStep < 3 {
+                helpStep = 3
+            } else if helpStep < 4 {
+                helpStep = 4
+            } else {
+                chunkIndex += 1
+            }
+        case .meaning, nil:
+            if helpStep < 4 {
+                helpStep += 1
+            } else {
+                chunkIndex += 1
+            }
+        }
+    }
+
+    private func nextUtterance(hint: String = "", emptyAfter: TimeInterval? = 7) async -> String {
         if !capture.isAvailable {
             phase = .needsTyping
             status = "Type a reply"
@@ -471,7 +530,7 @@ final class DriveSessionModel: ObservableObject {
         status = "Listening"
         MicCue.ready()
         let hints = hint.isEmpty ? ["español"] : [hint]
-        let utterance = await capture.takeTurn(hints: hints, emptyAfter: nil)
+        let utterance = await capture.takeTurn(hints: hints, emptyAfter: emptyAfter)
         if phase == .listening {
             phase = .thinking
             status = "One moment"

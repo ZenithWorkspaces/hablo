@@ -116,6 +116,7 @@ ${storyShape(level)}
 Pause with a comprehension question after segment 2, segment 3, and segment 4. Segment 1 has no question.
 Questions and choices are in Spanish. Three choices each. answerIndex is 0, 1, or 2.
 The story should use the learner's focus lightly. It must still be ordinary life, not a grammar drill.
+Each segment is one or two short sentences. A question asks him to say one short phrase. Never end a prompt with only "Repite".
 Match the level above. Do not write above it.
 
 Return JSON only, with this shape:
@@ -161,6 +162,7 @@ say is the spoken turn, mostly English, with the Spanish inside it. Under 320 ch
 speech splits say into ordered pieces so English is spoken in English and Spanish in Spanish. language is "en" or "es".
 
 Do not copy a stock example. Choose phrases that fit his level, his focus, and the patterns in the context.
+Do not drill a single word. Each thing he says is a short phrase. Never end a turn with only "Repite". Say the words he should repeat.
 
 Return JSON only:
 {
@@ -255,12 +257,19 @@ export function chatPrompt(level: unknown): string {
 
 ${levelBlock(level)}
 
-Reply to the latest message in Spanish, at that level. One or two short sentences, then one simple question if it fits.
-Stay in Spanish in "say". A few English words are allowed only inside a correction.
+You are on a phone call. Keep every turn short. One sentence, then one clear line he should say.
+End with "Di:" and a phrase of 2 to 6 words. Never end with only "Repite". Never drill a single word.
+No paragraphs. No lists.
+
+The user message may include help. If help is set, he is stuck on help.lastSay. Follow help.step and do not start a new topic.
+1. Repeat that short Spanish line more slowly, then Di: the same line. Set pace to "slow".
+2. Rephrase it in simpler, shorter Spanish, then Di: that new line.
+3. Explain in one English sentence what it means and what to say. Give him the Spanish to copy. Then Di: that Spanish.
+4. Give only help.chunk of the line, 2 to 4 words, then Di: that chunk. chunk 0 is the first piece. The next help turn sends the next chunk. When the chunks are done, say the whole short line and Di: that line.
+If help is absent, he answered. Talk normally, still one short sentence and one Di: line.
+Stay in Spanish in "say" except on help step 3, where the explanation is English and the line to copy is Spanish.
 If a short correction helps, put it in "correction". Otherwise null.
-Recast a mistake the way a friend would. Do not lecture.
-Weave the focus topic in without making the whole reply about it.
 
 Return JSON only:
-{"say": "Spanish the tutor says", "correction": null, "practicedPatternIDs": ["present"]}`
+{"say": "Short turn. Di: la frase.", "correction": null, "practicedPatternIDs": ["present"], "pace": null}`
 }
